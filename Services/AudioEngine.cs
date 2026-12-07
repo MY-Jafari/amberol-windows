@@ -14,6 +14,7 @@ namespace AmberolWpf.Services
         private WaveOutEvent? _waveOut;
         private AudioFileReaderWrapper? _audioReader;
         private SpeedControlSampleProvider? _speedProvider;
+        private ReplayGainSampleProvider? _replayGainProvider;
         private EqualizerSampleProvider? _eqProvider;
         private VolumeAndLimiterSampleProvider? _volumeProvider;
 
@@ -22,6 +23,8 @@ namespace AmberolWpf.Services
         private double _speed = 1.0;
         private bool _eqEnabled = false;
         private float[] _eqGains = new float[10];
+        private ReplayGainMode _replayGainMode = ReplayGainMode.Track;
+        private string? _currentTrackPath;
 
         private bool _isChangingTrack = false;
         private int _pauseGeneration = 0;
@@ -126,6 +129,19 @@ namespace AmberolWpf.Services
             }
         }
 
+        public ReplayGainMode ReplayGainMode
+        {
+            get => _replayGainMode;
+            set
+            {
+                _replayGainMode = value;
+                if (_replayGainProvider != null && !string.IsNullOrEmpty(_currentTrackPath))
+                {
+                    _replayGainProvider.Gain = ReplayGainService.ComputeLinearGain(_currentTrackPath, _replayGainMode);
+                }
+            }
+        }
+
         public bool EqEnabled
         {
             get => _eqEnabled;
@@ -171,6 +187,7 @@ namespace AmberolWpf.Services
 
             try
             {
+                _currentTrackPath = filePath;
                 _audioReader = new AudioFileReaderWrapper(filePath)
                 {
                     Volume = 1.0f
@@ -182,8 +199,12 @@ namespace AmberolWpf.Services
                     Speed = _speed
                 };
 
-                // Equalizer provider wraps speed provider
-                _eqProvider = new EqualizerSampleProvider(_speedProvider)
+                // ReplayGain stage before EQ
+                float rgGain = ReplayGainService.ComputeLinearGain(filePath, _replayGainMode);
+                _replayGainProvider = new ReplayGainSampleProvider(_speedProvider, rgGain);
+
+                // Equalizer provider wraps ReplayGain provider
+                _eqProvider = new EqualizerSampleProvider(_replayGainProvider)
                 {
                     Enabled = _eqEnabled
                 };
@@ -262,6 +283,7 @@ namespace AmberolWpf.Services
             _waveOut = null;
             _audioReader = null;
             _speedProvider = null;
+            _replayGainProvider = null;
             _eqProvider = null;
             _volumeProvider = null;
 
@@ -312,6 +334,7 @@ namespace AmberolWpf.Services
             }
 
             _speedProvider = null;
+            _replayGainProvider = null;
             _eqProvider = null;
             _volumeProvider = null;
         }
@@ -547,6 +570,34 @@ namespace AmberolWpf.Services
             }
 
             return samplesRead;
+        }
+    }
+
+    public class ReplayGainSampleProvider : ISampleProvider
+    {
+        private readonly ISampleProvider _source;
+        public float Gain { get; set; }
+
+        public ReplayGainSampleProvider(ISampleProvider source, float gain)
+        {
+            _source = source;
+            Gain = gain;
+        }
+
+        public WaveFormat WaveFormat => _source.WaveFormat;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int read = _source.Read(buffer, offset, count);
+            float g = Gain;
+            if (MathF.Abs(g - 1.0f) > 0.0001f)
+            {
+                for (int i = 0; i < read; i++)
+                {
+                    buffer[offset + i] *= g;
+                }
+            }
+            return read;
         }
     }
 

@@ -13,6 +13,7 @@
         SourceInitialized="Window_SourceInitialized"
         AllowDrop="True"
         DragOver="Window_DragOver"
+        DragLeave="Window_DragLeave"
         Drop="Window_Drop"
         PreviewKeyDown="Window_PreviewKeyDown">
 
@@ -135,6 +136,7 @@
                     </Grid>
                     
                     <ListBox x:Name="PlaylistsListBox" Grid.Row="1" Background="Transparent" BorderThickness="0" SelectionChanged="PlaylistsListBox_SelectionChanged"
+                             MouseRightButtonUp="PlaylistsListBox_MouseRightButtonUp"
                              ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
                              helpers:Motion.SmoothScroll="True"
                              VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
@@ -161,16 +163,47 @@
                     </ListBox>
                 </Grid>
 
-                <!-- Row 3: Play Queue Header -->
-                <Grid Grid.Row="3" Margin="0,4,0,8">
-                    <TextBlock x:Name="PlayQueueHeaderTitle" Text="PLAY QUEUE" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,0"/>
-                </Grid>
+                <!-- Row 3: Play Queue Header & Search -->
+                <StackPanel Grid.Row="3" Margin="0,4,0,8">
+                    <Grid Margin="0,0,0,8">
+                        <TextBlock x:Name="PlayQueueHeaderTitle" Text="PLAY QUEUE" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                        <Button x:Name="ClearQueueButton" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" HorizontalAlignment="Right" Click="ClearQueueButton_Click" ToolTip="Clear Queue" Margin="0,0,4,0">
+                            <Path Data="{StaticResource IconTrash}" Fill="#80FFFFFF" Width="12" Height="12" Stretch="Uniform"/>
+                        </Button>
+                    </Grid>
+                    <Border Background="#14FFFFFF" BorderBrush="{StaticResource SubtleOutlineBrush}" BorderThickness="1" CornerRadius="{StaticResource RadiusInput}" Padding="10,4">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Data="{StaticResource IconSearch}" Fill="#80FFFFFF" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock x:Name="QueueSearchPlaceholder" Text="Search queue..." Foreground="#59FFFFFF" FontSize="12" IsHitTestVisible="False" VerticalAlignment="Center"/>
+                                <TextBox x:Name="QueueSearchBox" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White" FontSize="12" Padding="0,2"
+                                         TextChanged="QueueSearchBox_TextChanged" PreviewKeyDown="QueueSearchBox_PreviewKeyDown"/>
+                            </Grid>
+                            <Button x:Name="ClearQueueSearchButton" Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="20" Height="20" Visibility="Collapsed" Click="ClearQueueSearchButton_Click" ToolTip="Clear Search">
+                                <Path Data="{StaticResource IconRemove}" Fill="#99FFFFFF" Width="9" Height="9" Stretch="Uniform"/>
+                            </Button>
+                        </Grid>
+                    </Border>
+                </StackPanel>
 
-                <!-- Row 4: Queue List -->
-                <ListBox x:Name="QueueListBox" Grid.Row="4" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="QueueListBox_SelectionChanged"
-                         ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
-                         helpers:Motion.SmoothScroll="True"
-                         VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
+                <!-- Row 4: Queue List + Drag Reorder Drop Indicator -->
+                <Grid Grid.Row="4">
+                    <ListBox x:Name="QueueListBox" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             AllowDrop="True"
+                             SelectionChanged="QueueListBox_SelectionChanged"
+                             PreviewMouseLeftButtonDown="QueueListBox_PreviewMouseLeftButtonDown"
+                             PreviewMouseMove="QueueListBox_PreviewMouseMove"
+                             DragOver="QueueListBox_DragOver"
+                             Drop="QueueListBox_Drop"
+                             MouseRightButtonUp="QueueListBox_MouseRightButtonUp"
+                             ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
+                             helpers:Motion.SmoothScroll="True"
+                             VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid Margin="0,4">
@@ -234,6 +267,8 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+                    <Border x:Name="QueueDropIndicator" Height="2" Background="{DynamicResource AccentBrush}" CornerRadius="1" VerticalAlignment="Top" HorizontalAlignment="Stretch" Margin="8,0" IsHitTestVisible="False" Visibility="Collapsed"/>
+                </Grid>
 
                 <!-- Row 5: Clear Cache and Refresh Folder Center Bottom -->
                 <StackPanel Grid.Row="5" Margin="0,12,0,0" Orientation="Horizontal" HorizontalAlignment="Center">
@@ -334,10 +369,22 @@
                     </Grid.ColumnDefinitions>
                     
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <!-- Track Title -->
-                        <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}" TextTrimming="CharacterEllipsis"/>
-                        <!-- Artist Name -->
-                        <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                        <!-- Track Title (marquee when overflowing) -->
+                        <Grid x:Name="TitleClipHost" ClipToBounds="True" SizeChanged="MarqueeHost_SizeChanged">
+                            <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform X="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </Grid>
+                        <!-- Artist Name (marquee when overflowing) -->
+                        <Grid x:Name="ArtistClipHost" ClipToBounds="True" Margin="0,3,0,0" SizeChanged="MarqueeHost_SizeChanged">
+                            <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform X="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </Grid>
                     </StackPanel>
 
                     <!-- Action buttons: Star (Favorite) and Option dot -->
@@ -511,6 +558,38 @@
                     </StackPanel>
                 </Border>
 
+                <!-- Background Folder Scan Progress Bar -->
+                <ProgressBar x:Name="ScanProgressBar"
+                             Grid.Row="0"
+                             VerticalAlignment="Top"
+                             Height="3"
+                             IsIndeterminate="True"
+                             Foreground="{DynamicResource AccentBrush}"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Visibility="Collapsed"/>
+
+                <!-- Toast / Snackbar (bottom of player column) -->
+                <Border x:Name="ToastBorder"
+                        Grid.Row="0" Grid.RowSpan="7"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,0,58"
+                        MaxWidth="340"
+                        Padding="14,8"
+                        CornerRadius="12"
+                        Background="{StaticResource SurfaceElevatedBrush}"
+                        BorderBrush="{StaticResource OutlineBrush}"
+                        BorderThickness="1"
+                        Panel.ZIndex="950"
+                        Opacity="0"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="ToastMessageText" Text="" Foreground="White" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="230"/>
+                        <Button x:Name="ToastActionButton" Style="{StaticResource TextButtonStyle}" Content="Undo" Padding="10,4" Margin="10,0,0,0" FontSize="11.5" FontWeight="Bold" Visibility="Collapsed" Click="ToastActionButton_Click"/>
+                    </StackPanel>
+                </Border>
+
                 <!-- Mini Equalizer Dialog Overlay Panel (Semi-transparent floating border restricted to Column 1) -->
                 <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="7" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
                     <Border x:Name="EqCardBorder" Width="320" Background="{StaticResource SurfaceElevatedBrush}" CornerRadius="16" BorderBrush="{StaticResource OutlineBrush}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown" RenderTransformOrigin="0.5,0.5">
@@ -617,6 +696,26 @@
             </Grid>
         </Grid>
     </Grid>
+        <!-- Full-Window Drag-and-Drop Overlay -->
+        <Border x:Name="DragDropOverlay"
+                Background="#D912131A"
+                CornerRadius="{StaticResource RadiusWindow}"
+                Visibility="Collapsed"
+                Opacity="0"
+                IsHitTestVisible="False"
+                Panel.ZIndex="2000">
+            <Grid Margin="20">
+                <Rectangle Stroke="{DynamicResource AccentBrush}"
+                           StrokeThickness="2"
+                           StrokeDashArray="6 4"
+                           RadiusX="12"
+                           RadiusY="12"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Data="{StaticResource IconFolder}" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" Width="42" Height="42" Stretch="Uniform" HorizontalAlignment="Center"/>
+                    <TextBlock Text="Drop to add to queue" Foreground="White" FontSize="16" FontWeight="Bold" Margin="0,14,0,0" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+        </Border>
             </Grid>
         </Border>
     </Grid>

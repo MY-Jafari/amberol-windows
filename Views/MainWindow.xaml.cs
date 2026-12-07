@@ -65,6 +65,23 @@ namespace AmberolWpf.Views
         private bool _isUpdatingVolumeUi = false;
         private bool _isModalDialogOpen = false;
 
+        // Phase 6: Toasts, session restore, queue search & drag-reorder
+        private readonly Queue<(string Message, string? ActionText, Action? Action, int DurationMs)> _toastQueue = new();
+        private bool _isToastVisible = false;
+        private Action? _currentToastAction;
+        private DispatcherTimer? _toastTimer;
+        private DispatcherTimer? _sessionSaveTimer;
+        private bool _restoredQueueOpen = false;
+        private bool _restoredLyricsOpen = false;
+        private double _restoredPositionSec = 0;
+        private int _skippedMissingFilesCount = 0;
+        private List<Track> _filteredQueue = new();
+        private string _queueSearchFilter = "";
+        private bool _isQueueRefreshing = false;
+        private Point _queueDragStartPoint;
+        private Track? _draggedQueueTrack;
+        private (List<Track> Queue, List<Track> Browsed, int Index)? _undoClearSnapshot;
+
         public MainWindow()
         {
             _useWin11Shell = WindowShellHelper.IsWindows11OrGreater();
@@ -129,12 +146,17 @@ namespace AmberolWpf.Views
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
             FlushVolumeSettings();
+            SaveSessionState();
             SaveWindowPlacement();
             base.OnClosing(e);
         }
 
         protected override void OnClosed(EventArgs e)
         {
+            _sessionSaveTimer?.Stop();
+            _toastTimer?.Stop();
+            _volumeSaveTimer?.Stop();
+            _volumeHudTimer?.Stop();
             _waveformCts?.Cancel();
             _waveformCts?.Dispose();
             _fpsCounter?.Dispose();
@@ -215,10 +237,38 @@ namespace AmberolWpf.Views
                 _smtcService.PlayPauseRequested += () => Dispatcher.Invoke(() => PlayPauseButton_Click(null, null));
                 _smtcService.NextRequested += () => Dispatcher.Invoke(() => NextButton_Click(null, null));
                 _smtcService.PreviousRequested += () => Dispatcher.Invoke(() => PreviousButton_Click(null, null));
+
+                if (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                {
+                    var cur = _queue[_currentTrackIndex];
+                    _smtcService.UpdateMetadata(cur.Title, cur.Artist, cur.Album, cur.CoverArt);
+                    _smtcService.SetPlaybackStatus(false);
+                }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Failed to initialize SMTC service: {ex.Message}");
+            }
+
+            // Restore open panels & start periodic session save timer
+            if (_restoredQueueOpen || _restoredLyricsOpen)
+            {
+                SetPanelState(_restoredQueueOpen, _restoredLyricsOpen);
+            }
+
+            _sessionSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _sessionSaveTimer.Tick += (s, ev) =>
+            {
+                if (AudioEngine.Instance.IsPlaying)
+                {
+                    SaveSessionState();
+                }
+            };
+            _sessionSaveTimer.Start();
+
+            if (_skippedMissingFilesCount > 0)
+            {
+                ShowToast($"Skipped {_skippedMissingFilesCount} missing file(s)");
             }
         }
 
@@ -310,25 +360,89 @@ namespace AmberolWpf.Views
             }
             _updatingSlidersFromPreset = false;
 
-            // Restore last scanned directory
-            string lastScannedFolder = db.GetSetting("last_scanned_folder", "");
-            if (!string.IsNullOrEmpty(lastScannedFolder) && Directory.Exists(lastScannedFolder))
+            // Restore ReplayGain mode (default Track)
+            string rgStr = db.GetSetting("replaygain_mode", "Track");
+            if (Enum.TryParse<ReplayGainMode>(rgStr, true, out var rgMode))
             {
-                LoadTracksFromCache();
-                
-                // Restore last played track
-                if (int.TryParse(db.GetSetting("last_track_id", "0"), out int lastTrackId) && lastTrackId > 0)
+                AudioEngine.Instance.ReplayGainMode = rgMode;
+            }
+            else
+            {
+                AudioEngine.Instance.ReplayGainMode = ReplayGainMode.Track;
+            }
+
+            // Restore Shuffle & Repeat
+            _isShuffle = db.GetSetting("shuffle", "false") == "true";
+            _isRepeat = db.GetSetting("repeat", "false") == "true";
+            ApplyShuffleRepeatVisuals();
+
+            // Restore panel open states (applied in SourceInitialized)
+            _restoredQueueOpen = db.GetSetting("queue_open", "false") == "true";
+            _restoredLyricsOpen = db.GetSetting("lyrics_open", "false") == "true";
+
+            // Restore saved queue & playback position (paused)
+            double.TryParse(db.GetSetting("last_position_sec", "0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _restoredPositionSec);
+            string queueIdsStr = db.GetSetting("queue_track_ids", "");
+            var allTracks = db.GetTracks();
+            var trackById = allTracks.ToDictionary(t => t.Id);
+
+            if (!string.IsNullOrWhiteSpace(queueIdsStr))
+            {
+                var restoredQueue = new List<Track>();
+                foreach (var part in queueIdsStr.Split(',', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    int index = _queue.FindIndex(t => t.Id == lastTrackId);
-                    if (index >= 0)
+                    if (int.TryParse(part, out int id) && trackById.TryGetValue(id, out var t))
                     {
-                        SelectTrack(index, playImmediately: false);
+                        if (File.Exists(t.Path))
+                        {
+                            restoredQueue.Add(t);
+                        }
+                        else
+                        {
+                            _skippedMissingFilesCount++;
+                        }
                     }
+                }
+
+                if (restoredQueue.Count > 0)
+                {
+                    _queue = restoredQueue;
+                    _browsedQueue = new List<Track>(_queue);
+                    RefreshQueueListUi();
+
+                    if (int.TryParse(db.GetSetting("last_track_id", "0"), out int lastTrackId) && lastTrackId > 0)
+                    {
+                        int index = _queue.FindIndex(t => t.Id == lastTrackId);
+                        if (index < 0) index = 0;
+                        SelectTrack(index, playImmediately: false);
+                        ApplyRestoredPositionVisuals(_queue[index]);
+                    }
+                }
+                else
+                {
+                    ShowWelcomeScreen();
                 }
             }
             else
             {
-                ShowWelcomeScreen();
+                string lastScannedFolder = db.GetSetting("last_scanned_folder", "");
+                if (!string.IsNullOrEmpty(lastScannedFolder) && Directory.Exists(lastScannedFolder))
+                {
+                    LoadTracksFromCache();
+                    if (int.TryParse(db.GetSetting("last_track_id", "0"), out int lastTrackId) && lastTrackId > 0)
+                    {
+                        int index = _queue.FindIndex(t => t.Id == lastTrackId);
+                        if (index >= 0)
+                        {
+                            SelectTrack(index, playImmediately: false);
+                            ApplyRestoredPositionVisuals(_queue[index]);
+                        }
+                    }
+                }
+                else
+                {
+                    ShowWelcomeScreen();
+                }
             }
         }
 
@@ -560,12 +674,45 @@ namespace AmberolWpf.Views
             }
         }
 
+        private void ApplyRestoredPositionVisuals(Track track)
+        {
+            if (_restoredPositionSec > 0 && track.Duration > 0 && _restoredPositionSec < track.Duration)
+            {
+                WaveformBar.DurationSeconds = track.Duration;
+                WaveformBar.Progress = _restoredPositionSec / track.Duration;
+                CurrentTimeText.Text = FormatTime(_restoredPositionSec);
+                RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, track.Duration - _restoredPositionSec));
+            }
+        }
+
+        private void SaveSessionState()
+        {
+            try
+            {
+                var db = Database.Instance;
+                db.SetSetting("queue_track_ids", string.Join(",", _queue.Select(t => t.Id)));
+                int curId = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count) ? _queue[_currentTrackIndex].Id : 0;
+                db.SetSetting("last_track_id", curId.ToString());
+                double posSec = AudioEngine.Instance.Duration.TotalSeconds > 0
+                    ? AudioEngine.Instance.Position.TotalSeconds
+                    : _restoredPositionSec;
+                db.SetSetting("last_position_sec", posSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
+                db.SetSetting("shuffle", _isShuffle ? "true" : "false");
+                db.SetSetting("repeat", _isRepeat ? "true" : "false");
+                db.SetSetting("queue_open", _isQueuePaneOpen ? "true" : "false");
+                db.SetSetting("lyrics_open", _isLyricsPaneOpen ? "true" : "false");
+                db.SetSetting("replaygain_mode", AudioEngine.Instance.ReplayGainMode.ToString());
+            }
+            catch { }
+        }
+
         private void Window_DragOver(object sender, DragEventArgs e)
         {
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 e.Effects = DragDropEffects.Copy;
                 e.Handled = true;
+                ShowDragDropOverlay(true);
             }
             else
             {
@@ -573,95 +720,106 @@ namespace AmberolWpf.Views
             }
         }
 
+        private void Window_DragLeave(object sender, DragEventArgs e)
+        {
+            ShowDragDropOverlay(false);
+        }
+
         private void Window_Drop(object sender, DragEventArgs e)
         {
+            ShowDragDropOverlay(false);
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 string[] filesAndFolders = (string[])e.Data.GetData(DataFormats.FileDrop);
                 if (filesAndFolders != null && filesAndFolders.Length > 0)
                 {
-                    ProcessDroppedItems(filesAndFolders);
+                    _ = ProcessDroppedItemsAsync(filesAndFolders);
                 }
             }
         }
 
-        private void ProcessDroppedItems(string[] paths)
+        private void ShowDragDropOverlay(bool show)
         {
-            var newTracks = new List<Track>();
-            var extensions = new[] { ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma" };
-            var filesToProcess = new List<string>();
-
-            foreach (var path in paths)
+            if (show)
             {
-                if (Directory.Exists(path))
+                if (DragDropOverlay.Visibility != Visibility.Visible)
                 {
-                    try
-                    {
-                        var dirFiles = Directory.GetFiles(path, "*.*", SearchOption.AllDirectories)
-                                                .Where(f => extensions.Contains(Path.GetExtension(f).ToLower()))
-                                                .ToList();
-                        filesToProcess.AddRange(dirFiles);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Error scanning folder {path}: {ex.Message}");
-                    }
+                    DragDropOverlay.Visibility = Visibility.Visible;
+                    Motion.AnimateOpacity(DragDropOverlay, 1.0, Motion.QuickDuration, Motion.EaseOut);
                 }
-                else if (File.Exists(path))
+            }
+            else
+            {
+                if (DragDropOverlay.Visibility == Visibility.Visible)
                 {
-                    if (extensions.Contains(Path.GetExtension(path).ToLower()))
+                    Motion.AnimateOpacity(DragDropOverlay, 0.0, Motion.QuickDuration, Motion.EaseIn, () =>
+                    {
+                        if (DragDropOverlay.Opacity < 0.01)
+                        {
+                            DragDropOverlay.Visibility = Visibility.Collapsed;
+                        }
+                    });
+                }
+            }
+        }
+
+        private async System.Threading.Tasks.Task ProcessDroppedItemsAsync(string[] paths)
+        {
+            ScanProgressBar.Visibility = Visibility.Visible;
+            int nextId = (_queue.Count > 0) ? (_queue.Max(t => t.Id) + 1) : 1;
+            bool wasQueueEmpty = _queue.Count == 0;
+
+            var newTracks = await System.Threading.Tasks.Task.Run(() =>
+            {
+                var result = new List<Track>();
+                var extensions = new[] { ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma" };
+                var filesToProcess = new List<string>();
+
+                foreach (var path in paths)
+                {
+                    if (Directory.Exists(path))
+                    {
+                        try
+                        {
+                            var dirFiles = Directory.GetFiles(path, "*.*", SearchOption.AllDirectories)
+                                .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
+                            filesToProcess.AddRange(dirFiles);
+                        }
+                        catch { }
+                    }
+                    else if (File.Exists(path) && extensions.Contains(Path.GetExtension(path).ToLowerInvariant()))
                     {
                         filesToProcess.Add(path);
                     }
                 }
-            }
 
-            if (filesToProcess.Count == 0)
-            {
-                ShowCustomMessageBox("No supported audio files found.", "No Media Found", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
-            int nextId = (_queue.Count > 0) ? (_queue.Max(t => t.Id) + 1) : 1;
-            bool wasQueueEmpty = _queue.Count == 0;
-
-            foreach (var file in filesToProcess)
-            {
-                try
+                int idCounter = nextId;
+                foreach (var file in filesToProcess)
                 {
-                    using (var tagFile = TagLib.File.Create(file))
+                    try
                     {
-                        string title = tagFile.Tag.Title;
-                        if (string.IsNullOrEmpty(title))
-                        {
-                            title = Path.GetFileNameWithoutExtension(file);
-                        }
-
-                        string artist = tagFile.Tag.FirstPerformer;
-                        if (string.IsNullOrEmpty(artist)) artist = "Unknown Artist";
-
-                        string album = tagFile.Tag.Album;
-                        if (string.IsNullOrEmpty(album)) album = "Unknown Album";
-
+                        using var tagFile = TagLib.File.Create(file);
+                        string title = string.IsNullOrEmpty(tagFile.Tag.Title)
+                            ? Path.GetFileNameWithoutExtension(file)
+                            : tagFile.Tag.Title;
+                        string artist = string.IsNullOrEmpty(tagFile.Tag.FirstPerformer)
+                            ? "Unknown Artist"
+                            : tagFile.Tag.FirstPerformer;
+                        string album = string.IsNullOrEmpty(tagFile.Tag.Album)
+                            ? "Unknown Album"
+                            : tagFile.Tag.Album;
                         double duration = tagFile.Properties.Duration.TotalSeconds;
 
-                        // Cache cover art if exists
-                        string cachedCoverPath = null;
+                        string? cachedCoverPath = null;
                         if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
                         {
-                            var picture = tagFile.Tag.Pictures[0];
-                            byte[] imgData = picture.Data.Data;
-                            cachedCoverPath = SaveThumbnail(imgData, file);
+                            cachedCoverPath = SaveThumbnail(tagFile.Tag.Pictures[0].Data.Data, file);
                         }
 
                         var fileInfo = new FileInfo(file);
-                        long size = fileInfo.Length;
-                        long modified = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds();
-                        long added = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-                        newTracks.Add(new Track
+                        result.Add(new Track
                         {
-                            Id = nextId++,
+                            Id = idCounter++,
                             Path = file,
                             FileName = Path.GetFileName(file),
                             Title = title,
@@ -669,60 +827,54 @@ namespace AmberolWpf.Views
                             Album = album,
                             Duration = duration,
                             CoverArt = cachedCoverPath,
-                            SizeBytes = size,
-                            ModifiedAt = modified,
-                            AddedAt = added
+                            SizeBytes = fileInfo.Length,
+                            ModifiedAt = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds(),
+                            AddedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                         });
                     }
+                    catch { }
                 }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"Error scanning file {file}: {ex.Message}");
-                }
-            }
 
-            if (newTracks.Count > 0)
+                return result;
+            });
+
+            ScanProgressBar.Visibility = Visibility.Collapsed;
+
+            if (newTracks.Count == 0)
             {
-                // Add to current queue
-                _queue.AddRange(newTracks);
-                
-                // Cache tracks
-                Database.Instance.SaveTracks(_queue);
+                ShowToast("No supported audio files found");
+                return;
+            }
 
-                InitializePlaylists();
+            _queue.AddRange(newTracks);
+            Database.Instance.SaveTracks(_queue);
+            InitializePlaylists();
 
-                // Clean up massive allocation garbage
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
+            if (wasQueueEmpty)
+            {
+                WelcomePanel.Visibility = Visibility.Collapsed;
+                AlbumArtBorder.Visibility = Visibility.Visible;
+                TrackInfoPanel.Visibility = Visibility.Visible;
+                WaveformBar.Visibility = Visibility.Visible;
+                TimeLabelsPanel.Visibility = Visibility.Visible;
+                PlaybackControlsPanel.Visibility = Visibility.Visible;
+                BottomToolbarPanel.Visibility = Visibility.Visible;
 
-                // Switch panels if it was empty
-                if (wasQueueEmpty)
+                _browsedQueue = new List<Track>(_queue);
+                RefreshQueueListUi();
+                SelectTrack(0, playImmediately: true);
+            }
+            else
+            {
+                var selected = PlaylistsListBox.SelectedItem as Playlist;
+                if (selected != null && selected.Id == 9999)
                 {
-                    WelcomePanel.Visibility = Visibility.Collapsed;
-                    AlbumArtBorder.Visibility = Visibility.Visible;
-                    TrackInfoPanel.Visibility = Visibility.Visible;
-                    WaveformBar.Visibility = Visibility.Visible;
-                    TimeLabelsPanel.Visibility = Visibility.Visible;
-                    PlaybackControlsPanel.Visibility = Visibility.Visible;
-                    BottomToolbarPanel.Visibility = Visibility.Visible;
-
-                    // Play first song
-                    SelectTrack(0, playImmediately: true);
-                }
-                else
-                {
-                    var selected = PlaylistsListBox.SelectedItem as Playlist;
-                    if (selected != null && selected.Id == 9999) // All Songs
-                    {
-                        var allTracks = Database.Instance.GetTracks();
-                        _browsedQueue = allTracks;
-                        QueueListBox.ItemsSource = null;
-                        QueueListBox.ItemsSource = _browsedQueue;
-                        PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
-                    }
+                    _browsedQueue = Database.Instance.GetTracks();
+                    RefreshQueueListUi();
                 }
             }
+
+            ShowToast($"Added {newTracks.Count} track(s) to queue");
         }
 
         private string SaveThumbnail(byte[] imgData, string trackPath)
@@ -888,9 +1040,10 @@ namespace AmberolWpf.Views
             _currentTrackIndex = index;
             var track = _queue[_currentTrackIndex];
 
-            // Update details
+            // Update details & marquee
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = track.Artist;
+            UpdateMarquee();
             RemainingTimeText.Text = FormatTime(track.Duration);
             CurrentTimeText.Text = "0:00";
 
@@ -1580,7 +1733,13 @@ namespace AmberolWpf.Views
                 }
                 else if (AudioEngine.Instance.Duration == TimeSpan.Zero)
                 {
+                    double resumeAt = _restoredPositionSec;
+                    _restoredPositionSec = 0;
                     SelectTrack(_currentTrackIndex, playImmediately: true);
+                    if (resumeAt > 0 && AudioEngine.Instance.Duration.TotalSeconds > resumeAt)
+                    {
+                        AudioEngine.Instance.Position = TimeSpan.FromSeconds(resumeAt);
+                    }
                 }
                 else
                 {
@@ -1837,6 +1996,26 @@ namespace AmberolWpf.Views
             }
 
             contextMenu.Items.Add(itemAddToPlaylist);
+
+            // Menu Item 3: ReplayGain Mode submenu
+            var itemReplayGain = new MenuItem { Header = "ReplayGain" };
+            foreach (ReplayGainMode mode in Enum.GetValues(typeof(ReplayGainMode)))
+            {
+                var rgItem = new MenuItem
+                {
+                    Header = mode.ToString(),
+                    IsCheckable = true,
+                    IsChecked = AudioEngine.Instance.ReplayGainMode == mode
+                };
+                rgItem.Click += (s, ev) =>
+                {
+                    AudioEngine.Instance.ReplayGainMode = mode;
+                    Database.Instance.SetSetting("replaygain_mode", mode.ToString());
+                    ShowToast($"ReplayGain: {mode}");
+                };
+                itemReplayGain.Items.Add(rgItem);
+            }
+            contextMenu.Items.Add(itemReplayGain);
             contextMenu.Items.Add(new Separator());
 
             var itemShortcuts = new MenuItem { Header = "Keyboard Shortcuts" };
@@ -2523,19 +2702,19 @@ namespace AmberolWpf.Views
 
         private void QueueListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (QueueListBox.SelectedIndex >= 0 && QueueListBox.SelectedIndex < _browsedQueue.Count)
-            {
-                int selectedIdx = QueueListBox.SelectedIndex;
+            if (_isQueueRefreshing) return;
 
-                // Sync active playing queue with the browsed queue
+            if (QueueListBox.SelectedItem is Track selectedTrack)
+            {
                 if (_queue != _browsedQueue)
                 {
                     _queue = _browsedQueue;
                 }
 
-                if (selectedIdx != _currentTrackIndex)
+                int actualIndex = _queue.IndexOf(selectedTrack);
+                if (actualIndex >= 0 && actualIndex != _currentTrackIndex)
                 {
-                    SelectTrack(selectedIdx, playImmediately: true);
+                    SelectTrack(actualIndex, playImmediately: true);
                 }
             }
         }
@@ -2623,30 +2802,478 @@ namespace AmberolWpf.Views
                 }
 
                 // Refresh queue items source
-                QueueListBox.ItemsSource = null;
-                QueueListBox.ItemsSource = _browsedQueue;
-                PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
+                RefreshQueueListUi();
             }
+        }
+
+        private void ApplyShuffleRepeatVisuals()
+        {
+            ShuffleButton.ToolTip = _isShuffle ? "Shuffle On" : "Shuffle Off";
+            var shufflePath = (System.Windows.Shapes.Path)ShuffleButton.Content;
+            shufflePath.Fill = _isShuffle ? (Brush)FindResource("AccentBrush") : Brushes.White;
+            Motion.AnimateOpacity(shufflePath, _isShuffle ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
+
+            RepeatButton.ToolTip = _isRepeat ? "Repeat On" : "Repeat Off";
+            var repeatPath = (System.Windows.Shapes.Path)RepeatButton.Content;
+            repeatPath.Fill = _isRepeat ? (Brush)FindResource("AccentBrush") : Brushes.White;
+            Motion.AnimateOpacity(repeatPath, _isRepeat ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
         }
 
         private void ShuffleButton_Click(object sender, RoutedEventArgs e)
         {
             _isShuffle = !_isShuffle;
-            ShuffleButton.ToolTip = _isShuffle ? "Shuffle On" : "Shuffle Off";
-
-            var path = (System.Windows.Shapes.Path)ShuffleButton.Content;
-            path.Fill = _isShuffle ? (Brush)FindResource("AccentBrush") : Brushes.White;
-            Motion.AnimateOpacity(path, _isShuffle ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
+            ApplyShuffleRepeatVisuals();
         }
 
         private void RepeatButton_Click(object sender, RoutedEventArgs e)
         {
             _isRepeat = !_isRepeat;
-            RepeatButton.ToolTip = _isRepeat ? "Repeat On" : "Repeat Off";
+            ApplyShuffleRepeatVisuals();
+        }
 
-            var path = (System.Windows.Shapes.Path)RepeatButton.Content;
-            path.Fill = _isRepeat ? (Brush)FindResource("AccentBrush") : Brushes.White;
-            Motion.AnimateOpacity(path, _isRepeat ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
+        #endregion
+
+        #region Phase 6: Toasts, Marquee, Queue Search / Clear / Drag-Reorder / Context Actions
+
+        public void ShowToast(string message, string? actionText = null, Action? action = null, int durationMs = 3000)
+        {
+            _toastQueue.Enqueue((message, actionText, action, durationMs));
+            if (!_isToastVisible)
+            {
+                ShowNextToast();
+            }
+        }
+
+        private void ShowNextToast()
+        {
+            if (_toastQueue.Count == 0)
+            {
+                _isToastVisible = false;
+                return;
+            }
+
+            _isToastVisible = true;
+            var (message, actionText, action, durationMs) = _toastQueue.Dequeue();
+            _currentToastAction = action;
+
+            ToastMessageText.Text = message;
+            if (!string.IsNullOrEmpty(actionText) && action != null)
+            {
+                ToastActionButton.Content = actionText;
+                ToastActionButton.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ToastActionButton.Visibility = Visibility.Collapsed;
+            }
+
+            ToastBorder.Visibility = Visibility.Visible;
+            Motion.AnimateOpacity(ToastBorder, 1.0, Motion.QuickDuration, Motion.EaseOut);
+
+            if (_toastTimer == null)
+            {
+                _toastTimer = new DispatcherTimer();
+                _toastTimer.Tick += (s, e) =>
+                {
+                    _toastTimer.Stop();
+                    DismissCurrentToast();
+                };
+            }
+            _toastTimer.Stop();
+            _toastTimer.Interval = TimeSpan.FromMilliseconds(durationMs);
+            _toastTimer.Start();
+        }
+
+        private void DismissCurrentToast()
+        {
+            _currentToastAction = null;
+            Motion.AnimateOpacity(ToastBorder, 0.0, Motion.ExitDuration, Motion.EaseIn, () =>
+            {
+                if (ToastBorder.Opacity < 0.01)
+                {
+                    ToastBorder.Visibility = Visibility.Collapsed;
+                    ShowNextToast();
+                }
+            });
+        }
+
+        private void ToastActionButton_Click(object sender, RoutedEventArgs e)
+        {
+            _toastTimer?.Stop();
+            var action = _currentToastAction;
+            _currentToastAction = null;
+            action?.Invoke();
+            DismissCurrentToast();
+        }
+
+        private void MarqueeHost_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateMarquee();
+        }
+
+        private void UpdateMarquee()
+        {
+            ApplyMarqueeToText(TrackTitleText, TitleClipHost);
+            ApplyMarqueeToText(TrackArtistText, ArtistClipHost);
+        }
+
+        private static void ApplyMarqueeToText(TextBlock textBlock, FrameworkElement host)
+        {
+            if (textBlock.RenderTransform is not TranslateTransform tx)
+            {
+                tx = new TranslateTransform();
+                textBlock.RenderTransform = tx;
+            }
+
+            tx.BeginAnimation(TranslateTransform.XProperty, null);
+            tx.X = 0;
+
+            if (Motion.IsReducedMotion || host.ActualWidth <= 0 || string.IsNullOrEmpty(textBlock.Text))
+            {
+                return;
+            }
+
+            textBlock.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double overflow = textBlock.DesiredSize.Width - host.ActualWidth;
+            if (overflow <= 4)
+            {
+                return;
+            }
+
+            double scrollSeconds = Math.Max(2.0, overflow / 28.0);
+            var anim = new DoubleAnimationUsingKeyFrames
+            {
+                RepeatBehavior = RepeatBehavior.Forever,
+                AutoReverse = true
+            };
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.0))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(2.0 + scrollSeconds))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(-overflow, KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4.0 + scrollSeconds))));
+
+            tx.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        private void RefreshQueueListUi()
+        {
+            _isQueueRefreshing = true;
+            try
+            {
+                string filter = _queueSearchFilter.Trim();
+                if (string.IsNullOrEmpty(filter))
+                {
+                    _filteredQueue = new List<Track>(_browsedQueue);
+                }
+                else
+                {
+                    _filteredQueue = _browsedQueue.Where(t =>
+                        (!string.IsNullOrEmpty(t.Title) && t.Title.Contains(filter, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(t.Artist) && t.Artist.Contains(filter, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(t.Album) && t.Album.Contains(filter, StringComparison.OrdinalIgnoreCase)))
+                        .ToList();
+                }
+
+                QueueListBox.ItemsSource = null;
+                QueueListBox.ItemsSource = _filteredQueue;
+
+                if (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                {
+                    var currentTrack = _queue[_currentTrackIndex];
+                    if (_filteredQueue.Contains(currentTrack))
+                    {
+                        QueueListBox.SelectedItem = currentTrack;
+                    }
+                }
+
+                PlayQueueHeaderTitle.Text = string.IsNullOrEmpty(filter)
+                    ? $"PLAY QUEUE ({_browsedQueue.Count})"
+                    : $"PLAY QUEUE ({_filteredQueue.Count}/{_browsedQueue.Count})";
+            }
+            finally
+            {
+                _isQueueRefreshing = false;
+            }
+        }
+
+        private void QueueSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            _queueSearchFilter = QueueSearchBox.Text ?? "";
+            bool hasText = !string.IsNullOrEmpty(_queueSearchFilter);
+            QueueSearchPlaceholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+            ClearQueueSearchButton.Visibility = hasText ? Visibility.Visible : Visibility.Collapsed;
+            RefreshQueueListUi();
+        }
+
+        private void QueueSearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (!string.IsNullOrEmpty(QueueSearchBox.Text))
+                {
+                    QueueSearchBox.Text = "";
+                    e.Handled = true;
+                }
+            }
+        }
+
+        private void ClearQueueSearchButton_Click(object sender, RoutedEventArgs e)
+        {
+            QueueSearchBox.Text = "";
+            QueueSearchBox.Focus();
+        }
+
+        private void ClearQueueButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_browsedQueue.Count == 0 && _queue.Count == 0) return;
+
+            _undoClearSnapshot = (new List<Track>(_queue), new List<Track>(_browsedQueue), _currentTrackIndex);
+            AudioEngine.Instance.Stop();
+            _currentTrackIndex = -1;
+            _queue.Clear();
+            _browsedQueue.Clear();
+            _smtcService?.SetPlaybackStatus(false);
+
+            RefreshQueueListUi();
+            ShowWelcomeScreen();
+            ShowToast("Queue cleared", "Undo", RestoreClearedQueue, 5000);
+        }
+
+        private void RestoreClearedQueue()
+        {
+            if (_undoClearSnapshot == null) return;
+            var snap = _undoClearSnapshot.Value;
+            _undoClearSnapshot = null;
+
+            _queue = snap.Queue;
+            _browsedQueue = snap.Browsed;
+            RefreshQueueListUi();
+
+            if (_queue.Count > 0)
+            {
+                int idx = Math.Clamp(snap.Index, 0, _queue.Count - 1);
+                WelcomePanel.Visibility = Visibility.Collapsed;
+                AlbumArtBorder.Visibility = Visibility.Visible;
+                TrackInfoPanel.Visibility = Visibility.Visible;
+                WaveformBar.Visibility = Visibility.Visible;
+                TimeLabelsPanel.Visibility = Visibility.Visible;
+                PlaybackControlsPanel.Visibility = Visibility.Visible;
+                BottomToolbarPanel.Visibility = Visibility.Visible;
+                SelectTrack(idx, playImmediately: false);
+            }
+        }
+
+        private void QueueListBox_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            _queueDragStartPoint = e.GetPosition(QueueListBox);
+            _draggedQueueTrack = null;
+
+            if (!string.IsNullOrWhiteSpace(_queueSearchFilter)) return;
+
+            if (e.OriginalSource is DependencyObject dep)
+            {
+                // Don't start drag when clicking a button (e.g. Remove button)
+                if (FindVisualParent<Button>(dep) != null) return;
+                var item = FindVisualParent<ListBoxItem>(dep);
+                if (item?.DataContext is Track t)
+                {
+                    _draggedQueueTrack = t;
+                }
+            }
+        }
+
+        private void QueueListBox_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || _draggedQueueTrack == null) return;
+            if (!string.IsNullOrWhiteSpace(_queueSearchFilter)) return;
+
+            Point pos = e.GetPosition(QueueListBox);
+            Vector diff = _queueDragStartPoint - pos;
+            if (Math.Abs(diff.X) > SystemParameters.MinimumHorizontalDragDistance ||
+                Math.Abs(diff.Y) > SystemParameters.MinimumVerticalDragDistance)
+            {
+                var track = _draggedQueueTrack;
+                _draggedQueueTrack = null;
+                var data = new DataObject(typeof(Track), track);
+                DragDrop.DoDragDrop(QueueListBox, data, DragDropEffects.Move);
+                QueueDropIndicator.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void QueueListBox_DragOver(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(typeof(Track)) || !string.IsNullOrWhiteSpace(_queueSearchFilter))
+            {
+                e.Effects = DragDropEffects.None;
+                QueueDropIndicator.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            e.Effects = DragDropEffects.Move;
+            e.Handled = true;
+
+            int targetIdx = GetDropTargetIndex(e.GetPosition(QueueListBox));
+            if (targetIdx >= 0 && targetIdx < QueueListBox.Items.Count)
+            {
+                if (QueueListBox.ItemContainerGenerator.ContainerFromIndex(targetIdx) is ListBoxItem container)
+                {
+                    Point p = container.TranslatePoint(new Point(0, 0), QueueListBox);
+                    QueueDropIndicator.Margin = new Thickness(8, Math.Max(0, p.Y), 8, 0);
+                    QueueDropIndicator.Visibility = Visibility.Visible;
+                }
+            }
+            else if (QueueListBox.Items.Count > 0)
+            {
+                if (QueueListBox.ItemContainerGenerator.ContainerFromIndex(QueueListBox.Items.Count - 1) is ListBoxItem last)
+                {
+                    Point p = last.TranslatePoint(new Point(0, last.ActualHeight), QueueListBox);
+                    QueueDropIndicator.Margin = new Thickness(8, Math.Max(0, p.Y), 8, 0);
+                    QueueDropIndicator.Visibility = Visibility.Visible;
+                }
+            }
+        }
+
+        private void QueueListBox_Drop(object sender, DragEventArgs e)
+        {
+            QueueDropIndicator.Visibility = Visibility.Collapsed;
+            if (!e.Data.GetDataPresent(typeof(Track)) || !string.IsNullOrWhiteSpace(_queueSearchFilter)) return;
+            if (e.Data.GetData(typeof(Track)) is not Track draggedTrack) return;
+
+            int oldIdx = _browsedQueue.IndexOf(draggedTrack);
+            if (oldIdx < 0) return;
+
+            int targetIdx = GetDropTargetIndex(e.GetPosition(QueueListBox));
+            if (targetIdx < 0) targetIdx = _browsedQueue.Count;
+            if (targetIdx > oldIdx) targetIdx--;
+            targetIdx = Math.Clamp(targetIdx, 0, _browsedQueue.Count - 1);
+            if (targetIdx == oldIdx) return;
+
+            Track? currentPlaying = (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                ? _queue[_currentTrackIndex]
+                : null;
+
+            _browsedQueue.RemoveAt(oldIdx);
+            _browsedQueue.Insert(targetIdx, draggedTrack);
+
+            if (currentPlaying != null)
+            {
+                _currentTrackIndex = _queue.IndexOf(currentPlaying);
+            }
+
+            RefreshQueueListUi();
+            e.Handled = true;
+        }
+
+        private int GetDropTargetIndex(Point pos)
+        {
+            for (int i = 0; i < QueueListBox.Items.Count; i++)
+            {
+                if (QueueListBox.ItemContainerGenerator.ContainerFromIndex(i) is ListBoxItem container)
+                {
+                    Point topLeft = container.TranslatePoint(new Point(0, 0), QueueListBox);
+                    double midY = topLeft.Y + container.ActualHeight * 0.5;
+                    if (pos.Y < midY)
+                    {
+                        return i;
+                    }
+                }
+            }
+            return QueueListBox.Items.Count;
+        }
+
+        private void QueueListBox_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject dep) return;
+            var item = FindVisualParent<ListBoxItem>(dep);
+            if (item?.DataContext is not Track track) return;
+
+            var menu = new ContextMenu();
+
+            var playNext = new MenuItem { Header = "Play Next" };
+            playNext.Click += (s, ev) => PlayTrackNext(track);
+            menu.Items.Add(playNext);
+
+            var addToQueue = new MenuItem { Header = "Add to Queue" };
+            addToQueue.Click += (s, ev) => AddTracksToQueue(new[] { track });
+            menu.Items.Add(addToQueue);
+
+            menu.Items.Add(new Separator());
+
+            var details = new MenuItem { Header = "Song Details" };
+            details.Click += (s, ev) =>
+            {
+                ShowCustomMessageBox($"File: {track.FileName}\nPath: {track.Path}\nSize: {track.SizeBytes / (1024f * 1024f):F2} MB", "Song Details", MessageBoxButton.OK, MessageBoxImage.Information);
+            };
+            menu.Items.Add(details);
+
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void PlaylistsListBox_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (e.OriginalSource is not DependencyObject dep) return;
+            var item = FindVisualParent<ListBoxItem>(dep);
+            if (item?.DataContext is not Playlist playlist) return;
+
+            var allTracks = Database.Instance.GetTracks();
+            var playlistTracks = playlist.Id == 9999
+                ? allTracks
+                : allTracks.Where(t => playlist.TrackIds.Contains(t.Id)).ToList();
+
+            if (playlistTracks.Count == 0) return;
+
+            var menu = new ContextMenu();
+
+            var playNext = new MenuItem { Header = "Play Next" };
+            playNext.Click += (s, ev) =>
+            {
+                for (int i = playlistTracks.Count - 1; i >= 0; i--)
+                {
+                    PlayTrackNext(playlistTracks[i]);
+                }
+            };
+            menu.Items.Add(playNext);
+
+            var addToQueue = new MenuItem { Header = "Add to Queue" };
+            addToQueue.Click += (s, ev) => AddTracksToQueue(playlistTracks);
+            menu.Items.Add(addToQueue);
+
+            menu.IsOpen = true;
+            e.Handled = true;
+        }
+
+        private void PlayTrackNext(Track track)
+        {
+            int insertIdx = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                ? _currentTrackIndex + 1
+                : 0;
+            _queue.Insert(insertIdx, track);
+            if (_browsedQueue == _queue)
+            {
+                RefreshQueueListUi();
+            }
+            ShowToast($"Playing \"{track.Title}\" next");
+        }
+
+        private void AddTracksToQueue(IEnumerable<Track> tracks)
+        {
+            var list = tracks.ToList();
+            if (list.Count == 0) return;
+            _queue.AddRange(list);
+            if (_browsedQueue == _queue)
+            {
+                RefreshQueueListUi();
+            }
+            ShowToast(list.Count == 1 ? $"Added \"{list[0].Title}\" to queue" : $"Added {list.Count} tracks to queue");
+        }
+
+        private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+        {
+            while (child != null)
+            {
+                if (child is T match) return match;
+                child = VisualTreeHelper.GetParent(child);
+            }
+            return null;
         }
 
         #endregion
