@@ -3,6 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:AmberolWpf.Helpers"
         Title="Amberol"
+        FontFamily="{StaticResource AmberolFontFamily}"
+        TextOptions.TextFormattingMode="Display"
         WindowStyle="None"
         WindowStartupLocation="Manual"
         UseLayoutRounding="True"
@@ -15,373 +17,6 @@
     <Window.Resources>
         <helpers:Base64ToImageConverter x:Key="Base64ToImageConverter"/>
         <BooleanToVisibilityConverter x:Key="BoolToVisConverter"/>
-
-        <!-- Custom Dark ContextMenu Style -->
-        <Style TargetType="{x:Type ContextMenu}">
-            <Setter Property="Background" Value="#F212131A"/>
-            <Setter Property="BorderBrush" Value="#26FFFFFF"/>
-            <Setter Property="BorderThickness" Value="1.5"/>
-            <Setter Property="Padding" Value="4"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type ContextMenu}">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="0">
-                            <Border.Effect>
-                                <DropShadowEffect BlurRadius="15" Color="Black" Opacity="0.4" ShadowDepth="4" Direction="270"/>
-                            </Border.Effect>
-                            <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" Margin="0,4,0,4"/>
-                            </ScrollViewer>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Custom Dark Separator Style -->
-        <Style TargetType="{x:Type Separator}">
-            <Setter Property="Height" Value="1"/>
-            <Setter Property="Margin" Value="8,4,8,4"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type Separator}">
-                        <Rectangle Fill="#26FFFFFF" Height="1" SnapsToDevicePixels="True"/>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Custom Dark MenuItem Style -->
-        <Style TargetType="{x:Type MenuItem}">
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Padding" Value="14,8,14,8"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="{x:Type MenuItem}">
-                        <Border x:Name="Border" 
-                                Background="{TemplateBinding Background}" 
-                                BorderThickness="0" 
-                                CornerRadius="0" 
-                                Margin="4,2,4,2">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-
-                                <!-- Header content -->
-                                <ContentPresenter Grid.Column="0"
-                                                  ContentSource="Header"
-                                                  Margin="{TemplateBinding Padding}"
-                                                  RecognizesAccessKey="True"
-                                                  VerticalAlignment="Center"
-                                                  SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
-                                    <ContentPresenter.Resources>
-                                        <Style TargetType="{x:Type TextBlock}">
-                                            <Setter Property="Foreground" Value="White"/>
-                                            <Setter Property="FontSize" Value="13"/>
-                                        </Style>
-                                    </ContentPresenter.Resources>
-                                </ContentPresenter>
-
-                                <!-- Chevron arrow for submenus -->
-                                <Path x:Name="Arrow"
-                                      Grid.Column="1"
-                                      Data="M 1,1 L 5,5 L 1,9"
-                                      Stroke="#99FFFFFF"
-                                      StrokeThickness="1.5"
-                                      Margin="12,0,14,0"
-                                      VerticalAlignment="Center"
-                                      Visibility="Collapsed"/>
-
-                                <!-- Submenu Popup -->
-                                <Popup x:Name="Popup"
-                                       AllowsTransparency="True"
-                                       Focusable="False"
-                                       IsOpen="{TemplateBinding IsSubmenuOpen}"
-                                       Placement="Right"
-                                       PopupAnimation="Fade">
-                                    <Border Background="#F212131A"
-                                            BorderBrush="#26FFFFFF"
-                                            BorderThickness="1.5"
-                                            CornerRadius="0"
-                                            Padding="4"
-                                            Margin="4,0,4,4">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="12" Color="Black" Opacity="0.3" ShadowDepth="3" Direction="270"/>
-                                        </Border.Effect>
-                                        <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" Margin="0,4,0,4"/>
-                                        </ScrollViewer>
-                                    </Border>
-                                </Popup>
-                            </Grid>
-                        </Border>
-
-                        <ControlTemplate.Triggers>
-                            <!-- Hover state: highlight background with rounded corners -->
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#1AFFFFFF"/>
-                            </Trigger>
-                            <!-- Show arrow when submenu has items -->
-                            <Trigger Property="HasItems" Value="True">
-                                <Setter TargetName="Arrow" Property="Visibility" Value="Visible"/>
-                            </Trigger>
-                            <!-- Highlight when submenu is open -->
-                            <Trigger Property="IsSubmenuOpen" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#1AFFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        
-        <!-- Reusable Icon Button Style -->
-        <Style x:Key="IconButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" 
-                                Background="{TemplateBinding Background}" 
-                                CornerRadius="100" 
-                                Padding="{TemplateBinding Padding}"
-                                RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform ScaleX="1.0" ScaleY="1.0"/>
-                            </Border.RenderTransform>
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#1AFFFFFF"/>
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="border" 
-                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" 
-                                                             To="1.05" Duration="0:0:0.1"/>
-                                            <DoubleAnimation Storyboard.TargetName="border" 
-                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" 
-                                                             To="1.05" Duration="0:0:0.1"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="border" 
-                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" 
-                                                             To="1.0" Duration="0:0:0.1"/>
-                                            <DoubleAnimation Storyboard.TargetName="border" 
-                                                             Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" 
-                                                             To="1.0" Duration="0:0:0.1"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#33FFFFFF"/>
-                                <Setter TargetName="border" Property="RenderTransform">
-                                    <Setter.Value>
-                                        <ScaleTransform ScaleX="0.95" ScaleY="0.95"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Standard Button Style -->
-        <Style x:Key="TextButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#1AFFFFFF"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="16,8"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="12">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#33FFFFFF"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#4DFFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Modern Switch Toggle Button Style -->
-        <Style x:Key="ModernSwitchStyle" TargetType="ToggleButton">
-            <Setter Property="Width" Value="44"/>
-            <Setter Property="Height" Value="24"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Grid Cursor="Hand">
-                            <Border x:Name="BackgroundBorder" Background="#26FFFFFF" CornerRadius="12" BorderBrush="#1CFFFFFF" BorderThickness="1" SnapsToDevicePixels="True"/>
-                            <Ellipse x:Name="Thumb" Fill="#B3FFFFFF" Width="16" Height="16" HorizontalAlignment="Left" Margin="4,0,0,0" SnapsToDevicePixels="True">
-                                <Ellipse.RenderTransform>
-                                    <TranslateTransform X="0"/>
-                                </Ellipse.RenderTransform>
-                            </Ellipse>
-                        </Grid>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="BackgroundBorder" Property="Background" Value="#FF2563EB"/>
-                                <Setter TargetName="BackgroundBorder" Property="BorderBrush" Value="#FF3B82F6"/>
-                                <Setter TargetName="Thumb" Property="Fill" Value="White"/>
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Thumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="18" Duration="0:0:0.15"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Thumb" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="0" Duration="0:0:0.15"/>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Thumb" Property="Opacity" Value="0.9"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ComboBox Dark Flat Style -->
-        <Style x:Key="DarkComboBoxStyle" TargetType="ComboBox">
-            <Setter Property="Background" Value="#14FFFFFF"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderBrush" Value="#1CFFFFFF"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="8,4"/>
-            <Setter Property="HorizontalContentAlignment" Value="Left"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBox">
-                        <Grid>
-                            <ToggleButton x:Name="ToggleButton" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Background="{TemplateBinding Background}" Focusable="false" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" ClickMode="Press">
-                                <ToggleButton.Template>
-                                    <ControlTemplate TargetType="ToggleButton">
-                                        <Border x:Name="Border" CornerRadius="0" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Path Grid.Column="1" Fill="#B3FFFFFF" HorizontalAlignment="Right" Margin="0,0,10,0" VerticalAlignment="Center" Data="M0 0l4 4 4-4z" Stretch="Uniform" Width="8"/>
-                                            </Grid>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Border" Property="Background" Value="#26FFFFFF"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </ToggleButton.Template>
-                            </ToggleButton>
-                            <ContentPresenter x:Name="ContentSite" IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                            <Popup x:Name="Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
-                                <Grid x:Name="DropDown" SnapsToDevicePixels="True" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                                    <Border x:Name="DropDownBorder" Background="#F212131A" BorderBrush="#26FFFFFF" BorderThickness="1.5" CornerRadius="0"/>
-                                    <ScrollViewer Margin="4" SnapsToDevicePixels="True">
-                                        <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
-                                    </ScrollViewer>
-                                </Grid>
-                            </Popup>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- ComboBoxItem Style -->
-        <Style TargetType="ComboBoxItem">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Padding" Value="8,6"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ComboBoxItem">
-                        <Border x:Name="Border" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#14FFFFFF"/>
-                            </Trigger>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#FF2563EB"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Custom Equalizer Slider Style -->
-        <Style x:Key="EqSliderStyle" TargetType="Slider">
-            <Setter Property="Orientation" Value="Vertical"/>
-            <Setter Property="Minimum" Value="-15"/>
-            <Setter Property="Maximum" Value="15"/>
-            <Setter Property="Height" Value="120"/>
-            <Setter Property="HorizontalAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,4"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Slider">
-                        <Grid>
-                            <!-- Track -->
-                            <Border Width="3" Background="#33FFFFFF" HorizontalAlignment="Center" CornerRadius="1.5"/>
-                            <Track x:Name="PART_Track">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="Slider.DecreaseLarge" Background="Transparent" BorderBrush="Transparent" Opacity="0"/>
-                                </Track.DecreaseRepeatButton>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="Slider.IncreaseLarge" Background="Transparent" BorderBrush="Transparent" Opacity="0"/>
-                                </Track.IncreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb Width="12" Height="12">
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Ellipse Fill="White" Width="12" Height="12" Stroke="#FF1C1D24" StrokeThickness="1.5"/>
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </Window.Resources>
 
     <Grid x:Name="ShellMarginGrid" Background="{x:Null}">
@@ -489,13 +124,14 @@
                     </Grid.RowDefinitions>
                     
                     <Grid Grid.Row="0" Margin="4,0,0,6">
-                        <TextBlock Text="PLAYLISTS" Foreground="#80FFFFFF" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock Text="PLAYLISTS" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center"/>
                         <Button Style="{StaticResource IconButtonStyle}" Width="20" Height="20" HorizontalAlignment="Right" Click="CreatePlaylist_Click" ToolTip="Create Playlist" Margin="0,0,8,0">
                             <Path Data="{StaticResource IconPlus}" Fill="#80FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                         </Button>
                     </Grid>
                     
                     <ListBox x:Name="PlaylistsListBox" Grid.Row="1" Background="Transparent" BorderThickness="0" SelectionChanged="PlaylistsListBox_SelectionChanged"
+                             ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
                              VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
@@ -512,46 +148,22 @@
                                         <Path Data="{StaticResource IconPlay}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                                     </Button>
                                     <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="DeletePlaylist_Click" Tag="{Binding}" ToolTip="Delete Playlist" VerticalAlignment="Center" Visibility="{Binding CanDelete, Converter={StaticResource BoolToVisConverter}}" Margin="4,0,0,0">
-                                        <Path Data="{StaticResource IconTrash}" Fill="#80FF5555" Width="10" Height="10" Stretch="Uniform"/>
+                                        <Path Data="{StaticResource IconTrash}" Fill="#80FF5555" Width="12" Height="12" Stretch="Uniform"/>
                                     </Button>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="Background" Value="Transparent"/>
-                                <Setter Property="BorderThickness" Value="0"/>
-                                <Setter Property="Padding" Value="8,2"/>
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="0" Padding="{TemplateBinding Padding}">
-                                                <ContentPresenter/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="border" Property="Background" Value="#14FFFFFF"/>
-                                                </Trigger>
-                                                <Trigger Property="IsSelected" Value="True">
-                                                    <Setter TargetName="border" Property="Background" Value="#33FFFFFF"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
                     </ListBox>
                 </Grid>
 
                 <!-- Row 3: Play Queue Header -->
                 <Grid Grid.Row="3" Margin="0,4,0,8">
-                    <TextBlock x:Name="PlayQueueHeaderTitle" Text="Play Queue" Foreground="#80FFFFFF" FontSize="10.5" FontWeight="Bold" Margin="4,0,0,0"/>
+                    <TextBlock x:Name="PlayQueueHeaderTitle" Text="PLAY QUEUE" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,0"/>
                 </Grid>
 
                 <!-- Row 4: Queue List -->
-                <ListBox x:Name="QueueListBox" Grid.Row="4" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="QueueListBox_SelectionChanged"
+                <ListBox x:Name="QueueListBox" Grid.Row="4" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="QueueListBox_SelectionChanged"
+                         ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
                          VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -562,7 +174,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="6" ClipToBounds="True" Background="#33FFFFFF" Margin="0,0,10,0">
+                                <Border Grid.Column="0" Width="36" Height="36" CornerRadius="8" ClipToBounds="True" Background="#33FFFFFF" Margin="0,0,10,0">
                                     <Image Source="{Binding CoverArt, Converter={StaticResource Base64ToImageConverter}}" Stretch="UniformToFill"/>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -571,37 +183,11 @@
                                 </StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding DurationString}" Foreground="#66FFFFFF" FontSize="11" VerticalAlignment="Center" Margin="10,0,10,0"/>
                                 <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="RemoveFromQueue_Click" Tag="{Binding}" ToolTip="Remove from Queue" VerticalAlignment="Center">
-                                    <Path Data="{StaticResource IconTrash}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
+                                    <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                                 </Button>
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
-                    <ListBox.ItemContainerStyle>
-                        <Style TargetType="ListBoxItem">
-                            <Setter Property="Background" Value="Transparent"/>
-                            <Setter Property="BorderThickness" Value="0"/>
-                            <Setter Property="Padding" Value="8,6"/>
-                            <Setter Property="Margin" Value="0,2"/>
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="ListBoxItem">
-                                        <Border x:Name="border" Background="{TemplateBinding Background}" CornerRadius="0" Padding="{TemplateBinding Padding}">
-                                            <ContentPresenter/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="border" Property="Background" Value="#1AFFFFFF"/>
-                                            </Trigger>
-                                            <Trigger Property="IsSelected" Value="True">
-                                                <Setter TargetName="border" Property="Background" Value="#33FFFFFF"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </ListBox.ItemContainerStyle>
                 </ListBox>
 
                 <!-- Row 5: Clear Cache and Refresh Folder Center Bottom -->
@@ -649,17 +235,31 @@
                 <Grid x:Name="CoverContainer" Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" SizeChanged="CoverContainer_SizeChanged">
                     <!-- Welcome Screen (scans folder) -->
                     <StackPanel x:Name="WelcomePanel" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Border Width="110" Height="110" CornerRadius="0" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,24">
+                        <Border Width="110" Height="110" CornerRadius="12" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,24">
                             <Image Source="pack://application:,,,/icon.png" Stretch="UniformToFill"/>
                         </Border>
                         <TextBlock Text="Amberol" Foreground="White" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,24,0,0"/>
-                        <TextBlock Text="Select a folder or add songs to listen your music library."    
+                        <TextBlock Text="Select a folder or add songs to listen your music library."
                                    Foreground="#B3FFFFFF" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Width="260" LineHeight="18" Margin="0,12,0,0"/>
-                        <Button Style="{StaticResource TextButtonStyle}" Content="Add Folder" Click="ScanFolder_Click" Margin="0,24,0,0" Width="160" Background="#FF2563EB" FontWeight="Bold"/>
+                        <Button Style="{StaticResource AccentTextButtonStyle}" Content="Add Folder" Click="ScanFolder_Click" Margin="0,24,0,0" Width="160"/>
                     </StackPanel>
 
-                    <!-- Now Playing Cover Art -->
-                    <Border x:Name="AlbumArtBorder" Width="240" Height="240" CornerRadius="0" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#33FFFFFF" BorderThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <!-- Now Playing Cover Art with cached soft drop shadow -->
+                    <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Border Width="{Binding Width, ElementName=AlbumArtBorder}"
+                                Height="{Binding Height, ElementName=AlbumArtBorder}"
+                                Visibility="{Binding Visibility, ElementName=AlbumArtBorder}"
+                                CornerRadius="12"
+                                Background="#FF12131A"
+                                IsHitTestVisible="False">
+                            <Border.CacheMode>
+                                <BitmapCache/>
+                            </Border.CacheMode>
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="24" Color="Black" Opacity="0.45" ShadowDepth="6" Direction="270"/>
+                            </Border.Effect>
+                        </Border>
+                        <Border x:Name="AlbumArtBorder" Width="240" Height="240" CornerRadius="12" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#1AFFFFFF" BorderThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Grid>
                             <!-- Default cover placeholder -->
                             <Border Background="#1AFFFFFF">
@@ -669,10 +269,11 @@
                             <Image x:Name="AlbumArtImage" Stretch="UniformToFill"/>
                         </Grid>
                     </Border>
+                    </Grid>
                 </Grid>
 
                 <!-- Row 2: Track Info (Title, Artist, and Action Buttons) -->
-                <Grid Grid.Row="2" x:Name="TrackInfoPanel" Visibility="Collapsed" Margin="0,16,0,0">
+                <Grid Grid.Row="2" x:Name="TrackInfoPanel" Visibility="Collapsed" Margin="0,18,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
@@ -680,9 +281,9 @@
                     
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
                         <!-- Track Title -->
-                        <TextBlock x:Name="TrackTitleText" Text="Song Title" Foreground="White" FontSize="19" FontWeight="ExtraBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}" TextTrimming="CharacterEllipsis"/>
                         <!-- Artist Name -->
-                        <TextBlock x:Name="TrackArtistText" Text="Artist Name" Foreground="#CCFFFFFF" FontSize="13" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
 
                     <!-- Action buttons: Star (Favorite) and Option dot -->
@@ -712,7 +313,7 @@
                     <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="0:00" Foreground="#C6FFFFFF" FontSize="11" FontFamily="Consolas, Courier New"/>
 
                     <!-- Quality Badge in middle -->
-                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#14FFFFFF" CornerRadius="0" Padding="6,1.5,6,2.5" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#14FFFFFF" CornerRadius="999" Padding="8,2,8,2" BorderBrush="#1CFFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconMusicNote}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center"/>
                             <TextBlock x:Name="QualityBadgeText" Text="Lossless" Foreground="#B3FFFFFF" FontSize="9" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
@@ -745,7 +346,7 @@
                             <Path Data="{StaticResource IconPrevious}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
                         </Button>
                         <!-- Play/Pause -->
-                        <Button x:Name="PlayPauseButton" Style="{StaticResource IconButtonStyle}" Width="58" Height="58" Margin="16,0,16,0" Click="PlayPauseButton_Click" Background="#33FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1" ToolTip="Play / Pause" VerticalAlignment="Center">
+                        <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Margin="16,0,16,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" VerticalAlignment="Center">
                             <Path x:Name="PlayPauseIcon" Data="{StaticResource IconPlay}" Fill="White" Width="22" Height="22" Stretch="Uniform" Margin="4,0,0,0"/>
                         </Button>
                         <!-- Next -->
@@ -772,7 +373,10 @@
 
                 <!-- Mini Equalizer Dialog Overlay Panel (Semi-transparent floating border restricted to Column 1) -->
                 <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="7" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
-                    <Border Width="310" Background="#F212131A" CornerRadius="0" BorderBrush="#26FFFFFF" BorderThickness="1.5" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="20" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown">
+                    <Border Width="320" Background="{StaticResource SurfaceElevatedBrush}" CornerRadius="16" BorderBrush="{StaticResource OutlineBrush}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="24" Color="Black" Opacity="0.5" ShadowDepth="6" Direction="270"/>
+                        </Border.Effect>
                         <StackPanel>
                             <Grid>
                                 <TextBlock Text="Equalizer" Foreground="White" FontSize="16" FontWeight="Bold" VerticalAlignment="Center"/>
@@ -848,10 +452,10 @@
                     </Grid.ColumnDefinitions>
 
                     <Button Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="CloseLyrics_Click" ToolTip="Close Lyrics">
-                        <Path Data="{StaticResource IconTrash}" Fill="#B3FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
+                        <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="14" Height="14" Stretch="Uniform"/>
                     </Button>
 
-                    <Border Grid.Column="1" HorizontalAlignment="Center" Background="#26FFFFFF" CornerRadius="0" Padding="12,4" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                    <Border Grid.Column="1" HorizontalAlignment="Center" Background="#26FFFFFF" CornerRadius="999" Padding="12,4" BorderBrush="#1CFFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedDecrease_Click" ToolTip="Slow Down">
                                 <Path Data="{StaticResource IconMinus}" Fill="White" Width="10" Height="10" Stretch="Uniform"/>

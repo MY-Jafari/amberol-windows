@@ -240,6 +240,10 @@ namespace AmberolWpf.Views
             double side = Math.Max(80.0, Math.Min(maxSide, Math.Min(CoverContainer.ActualWidth, CoverContainer.ActualHeight)));
             AlbumArtBorder.Width = side;
             AlbumArtBorder.Height = side;
+
+            var clip = new RectangleGeometry(new Rect(0, 0, side, side), 12, 12);
+            clip.Freeze();
+            AlbumArtBorder.Clip = clip;
         }
 
         #region Session Restoration & Initialization
@@ -895,7 +899,7 @@ namespace AmberolWpf.Views
 
             // Update Favorite star visual state
             bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
-            FavoriteStarPath.Fill = isFav ? Brushes.White : Brushes.Transparent;
+            UpdateFavoriteStarVisual(isFav);
 
             // Build procedural waveform heights (matching 76 bars)
             GenerateProceduralWaveform(track.Id, track.Duration);
@@ -984,6 +988,8 @@ namespace AmberolWpf.Views
         {
             BitmapImage bitmap = LoadFullCoverArt(track.Path);
 
+            UpdateAccentColor(ColorExtractor.ExtractAccentColor(bitmap));
+
             if (bitmap != null)
             {
                 AlbumArtImage.Source = bitmap;
@@ -1030,6 +1036,101 @@ namespace AmberolWpf.Views
                     RadiusY = 0.6
                 };
             }
+        }
+
+        private void UpdateAccentColor(Color accentColor)
+        {
+            if (Application.Current?.Resources["AccentBrush"] is SolidColorBrush accentBrush)
+            {
+                accentBrush.Color = accentColor;
+            }
+        }
+
+        private void UpdateFavoriteStarVisual(bool isFav)
+        {
+            FavoriteStarPath.Data = (Geometry)FindResource(isFav ? "IconStarFilled" : "IconStarOutline");
+            FavoriteStarPath.Fill = isFav ? Brushes.White : Brushes.Transparent;
+            FavoriteStarPath.StrokeThickness = isFav ? 0 : 1.5;
+        }
+
+        private Window CreateStyledDialogWindow(string title, double width, double? height, out Grid contentGrid)
+        {
+            var dialog = new Window
+            {
+                Title = title,
+                Width = width + 32,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+
+            if (height.HasValue)
+            {
+                dialog.Height = height.Value + 32;
+            }
+            else
+            {
+                dialog.SizeToContent = SizeToContent.Height;
+            }
+
+            var outerGrid = new Grid { Margin = new Thickness(16), Background = Brushes.Transparent };
+
+            var shadowBorder = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                Background = (Brush)FindResource("SurfaceBrush"),
+                IsHitTestVisible = false,
+                CacheMode = new BitmapCache(),
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 24,
+                    Color = Colors.Black,
+                    Opacity = 0.5,
+                    ShadowDepth = 6,
+                    Direction = 270
+                }
+            };
+            outerGrid.Children.Add(shadowBorder);
+
+            var cardBorder = new Border
+            {
+                Background = (Brush)FindResource("SurfaceElevatedBrush"),
+                BorderBrush = (Brush)FindResource("OutlineBrush"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = new ScaleTransform(1, 1)
+            };
+
+            contentGrid = new Grid { Margin = new Thickness(24) };
+            cardBorder.Child = contentGrid;
+            outerGrid.Children.Add(cardBorder);
+            dialog.Content = outerGrid;
+
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                outerGrid.Opacity = 0;
+                var scale = (ScaleTransform)cardBorder.RenderTransform;
+                scale.ScaleX = 0.96;
+                scale.ScaleY = 0.96;
+
+                dialog.Loaded += (s, e) =>
+                {
+                    var dur = TimeSpan.FromMilliseconds(160);
+                    var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+                    outerGrid.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease });
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease });
+                };
+            }
+
+            return dialog;
         }
 
         #endregion
@@ -1456,7 +1557,7 @@ namespace AmberolWpf.Views
                 
                 // Update visual state
                 bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
-                FavoriteStarPath.Fill = isFav ? Brushes.White : Brushes.Transparent;
+                UpdateFavoriteStarVisual(isFav);
 
                 // If we are currently viewing the "Favorites" playlist, refresh the queue
                 if (PlaylistsListBox.SelectedItem is Playlist selected && selected.Name == "Favorites")
@@ -1744,28 +1845,7 @@ namespace AmberolWpf.Views
 
         private string PromptForPlaylistName()
         {
-            var dialog = new Window
-            {
-                Title = "Create Playlist",
-                Width = 320,
-                Height = 160,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize,
-                WindowStyle = WindowStyle.None,
-                AllowsTransparency = true,
-                Background = Brushes.Transparent
-            };
-
-            var border = new Border
-            {
-                Background = new SolidColorBrush(Color.FromArgb(242, 18, 19, 26)), // #F212131A
-                BorderBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)), // #26FFFFFF
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(0)
-            };
-
-            var grid = new Grid { Margin = new Thickness(20) };
+            var dialog = CreateStyledDialogWindow("Create Playlist", 340, null, out var grid);
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1773,8 +1853,8 @@ namespace AmberolWpf.Views
             var titleTxt = new TextBlock
             {
                 Text = "New Playlist Name",
-                Foreground = Brushes.White,
-                FontSize = 14,
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                FontSize = 15,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, 12)
             };
@@ -1783,13 +1863,8 @@ namespace AmberolWpf.Views
 
             var textBox = new TextBox
             {
-                Background = new SolidColorBrush(Color.FromArgb(20, 255, 255, 255)),
-                Foreground = Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 6, 8, 6),
-                FontSize = 13,
-                Margin = new Thickness(0, 0, 0, 16)
+                Style = (Style)FindResource("AmberolTextBoxStyle"),
+                Margin = new Thickness(0, 0, 0, 18)
             };
             textBox.Loaded += (s, ev) => textBox.Focus();
             Grid.SetRow(textBox, 1);
@@ -1804,7 +1879,8 @@ namespace AmberolWpf.Views
             {
                 Content = "Cancel",
                 Style = (Style)FindResource("TextButtonStyle"),
-                Height = 32
+                Height = 36,
+                IsCancel = true
             };
             btnCancel.Click += (s, ev) => { dialog.DialogResult = false; dialog.Close(); };
             Grid.SetColumn(btnCancel, 0);
@@ -1813,9 +1889,8 @@ namespace AmberolWpf.Views
             var btnCreate = new Button
             {
                 Content = "Create",
-                Style = (Style)FindResource("TextButtonStyle"),
-                Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                Height = 32,
+                Style = (Style)FindResource("AccentTextButtonStyle"),
+                Height = 36,
                 IsDefault = true
             };
             btnCreate.Click += (s, ev) => { dialog.DialogResult = true; dialog.Close(); };
@@ -1824,9 +1899,6 @@ namespace AmberolWpf.Views
 
             Grid.SetRow(buttonGrid, 2);
             grid.Children.Add(buttonGrid);
-
-            border.Child = grid;
-            dialog.Content = border;
 
             if (dialog.ShowDialog() == true)
             {
@@ -1837,37 +1909,15 @@ namespace AmberolWpf.Views
 
         private MessageBoxResult ShowCustomMessageBox(string message, string title, MessageBoxButton buttons = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None)
         {
-            var dialog = new Window
-            {
-                Title = title,
-                Width = 360,
-                SizeToContent = SizeToContent.Height,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize,
-                WindowStyle = WindowStyle.None,
-                AllowsTransparency = true,
-                Background = Brushes.Transparent
-            };
-
-            var border = new Border
-            {
-                Background = new SolidColorBrush(Color.FromArgb(242, 18, 19, 26)), // #F212131A
-                BorderBrush = new SolidColorBrush(Color.FromArgb(38, 255, 255, 255)), // #26FFFFFF
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(0)
-            };
-
-            var grid = new Grid { Margin = new Thickness(24) };
+            var dialog = CreateStyledDialogWindow(title, 360, null, out var grid);
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Title
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Message
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Buttons
 
-            // Title
             var titleTxt = new TextBlock
             {
                 Text = title,
-                Foreground = Brushes.White,
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
                 FontSize = 15,
                 FontWeight = FontWeights.Bold,
                 Margin = new Thickness(0, 0, 0, 12),
@@ -1876,20 +1926,18 @@ namespace AmberolWpf.Views
             Grid.SetRow(titleTxt, 0);
             grid.Children.Add(titleTxt);
 
-            // Message
             var msgTxt = new TextBlock
             {
                 Text = message,
-                Foreground = new SolidColorBrush(Color.FromRgb(190, 190, 200)),
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
                 FontSize = 13,
-                LineHeight = 18,
+                LineHeight = 19,
                 Margin = new Thickness(0, 0, 0, 20),
                 TextWrapping = TextWrapping.Wrap
             };
             Grid.SetRow(msgTxt, 1);
             grid.Children.Add(msgTxt);
 
-            // Buttons grid
             var buttonGrid = new Grid();
             var result = MessageBoxResult.None;
 
@@ -1903,7 +1951,8 @@ namespace AmberolWpf.Views
                 {
                     Content = "No",
                     Style = (Style)FindResource("TextButtonStyle"),
-                    Height = 32
+                    Height = 36,
+                    IsCancel = true
                 };
                 btnNo.Click += (s, ev) => { result = MessageBoxResult.No; dialog.DialogResult = false; dialog.Close(); };
                 Grid.SetColumn(btnNo, 0);
@@ -1912,25 +1961,23 @@ namespace AmberolWpf.Views
                 var btnYes = new Button
                 {
                     Content = "Yes",
-                    Style = (Style)FindResource("TextButtonStyle"),
-                    Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                    Height = 32,
+                    Style = (Style)FindResource("AccentTextButtonStyle"),
+                    Height = 36,
                     IsDefault = true
                 };
                 btnYes.Click += (s, ev) => { result = MessageBoxResult.Yes; dialog.DialogResult = true; dialog.Close(); };
                 Grid.SetColumn(btnYes, 2);
                 buttonGrid.Children.Add(btnYes);
             }
-            else // Default OK button
+            else
             {
                 buttonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 var btnOk = new Button
                 {
                     Content = "OK",
-                    Style = (Style)FindResource("TextButtonStyle"),
-                    Background = new SolidColorBrush(Color.FromRgb(37, 99, 235)),
-                    Height = 32,
+                    Style = (Style)FindResource("AccentTextButtonStyle"),
+                    Height = 36,
                     IsDefault = true
                 };
                 btnOk.Click += (s, ev) => { result = MessageBoxResult.OK; dialog.DialogResult = true; dialog.Close(); };
@@ -1940,9 +1987,6 @@ namespace AmberolWpf.Views
 
             Grid.SetRow(buttonGrid, 2);
             grid.Children.Add(buttonGrid);
-
-            border.Child = grid;
-            dialog.Content = border;
 
             dialog.ShowDialog();
             return result;

@@ -148,5 +148,99 @@ namespace AmberolWpf.Helpers
 
             return Color.FromRgb(red, green, blue);
         }
+
+        public static readonly Color DefaultAccentColor = Color.FromRgb(108, 142, 239);
+
+        /// <summary>
+        /// Derives a vibrant accent color from the cover art that stays readable with white text on a dark UI.
+        /// </summary>
+        public static Color ExtractAccentColor(BitmapSource? source)
+        {
+            if (source == null)
+            {
+                return DefaultAccentColor;
+            }
+
+            try
+            {
+                var target = new RenderTargetBitmap(16, 16, 96, 96, PixelFormats.Pbgra32);
+                var visual = new DrawingVisual();
+                using (var context = visual.RenderOpen())
+                {
+                    context.DrawImage(source, new System.Windows.Rect(0, 0, 16, 16));
+                }
+                target.Render(visual);
+
+                byte[] pixels = new byte[16 * 16 * 4];
+                target.CopyPixels(pixels, 16 * 4, 0);
+
+                var hues = new List<double>();
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    byte b = pixels[i];
+                    byte g = pixels[i + 1];
+                    byte r = pixels[i + 2];
+                    byte a = pixels[i + 3];
+                    if (a < 50) continue;
+
+                    double rf = r / 255.0;
+                    double gf = g / 255.0;
+                    double bf = b / 255.0;
+                    double max = Math.Max(rf, Math.Max(gf, bf));
+                    double min = Math.Min(rf, Math.Min(gf, bf));
+                    double delta = max - min;
+                    if (delta < 0.15 || max < 0.15) continue;
+
+                    double s = delta / max;
+                    if (s < 0.3) continue;
+
+                    double h = max == rf
+                        ? ((gf - bf) / delta) % 6
+                        : (max == gf ? (bf - rf) / delta + 2 : (rf - gf) / delta + 4);
+                    h = Math.Round(h * 60);
+                    if (h < 0) h += 360;
+
+                    int weight = (int)Math.Round(s * max * 5);
+                    for (int w = 0; w < weight; w++)
+                    {
+                        hues.Add(h);
+                    }
+                }
+
+                if (hues.Count == 0)
+                {
+                    return DefaultAccentColor;
+                }
+
+                hues.Sort();
+                double dominantHue = hues[hues.Count / 2];
+
+                // Start vibrant (S=0.72, L=0.52) and darken lightness slightly if needed for white-text contrast
+                double lightness = 0.52;
+                Color candidate = HslToRgb(dominantHue, 0.72, lightness);
+                while (RelativeLuminance(candidate) > 0.32 && lightness > 0.34)
+                {
+                    lightness -= 0.04;
+                    candidate = HslToRgb(dominantHue, 0.72, lightness);
+                }
+
+                return candidate;
+            }
+            catch
+            {
+                return DefaultAccentColor;
+            }
+        }
+
+        private static double RelativeLuminance(Color c)
+        {
+            static double Linearize(byte channel)
+            {
+                double v = channel / 255.0;
+                return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4);
+            }
+
+            return 0.2126 * Linearize(c.R) + 0.7152 * Linearize(c.G) + 0.0722 * Linearize(c.B);
+        }
     }
 }
