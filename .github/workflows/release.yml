@@ -1,0 +1,68 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Optional tag name for manual release (e.g. v2.1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore amberol-wpf.csproj
+
+      - name: Build Release
+        run: dotnet build amberol-wpf.csproj -c Release --no-restore
+
+      - name: Publish Portable (Self-Contained win-x64)
+        run: >
+          dotnet publish amberol-wpf.csproj -c Release -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          --no-restore
+          -o publish/amberol-win-x64-portable
+
+      - name: Publish Framework-Dependent (win-x64)
+        run: >
+          dotnet publish amberol-wpf.csproj -c Release -r win-x64
+          --self-contained false
+          --no-restore
+          -o publish/amberol-win-x64-dotnet8
+
+      - name: Package Release Archives
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "publish/amberol-win-x64-portable/*" -DestinationPath "dist/amberol-win-x64-portable.zip" -Force
+          Compress-Archive -Path "publish/amberol-win-x64-dotnet8/*" -DestinationPath "dist/amberol-win-x64-dotnet8.zip" -Force
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag_name != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
+          name: Amberol Windows ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.tag_name }}
+          generate_release_notes: true
+          files: |
+            dist/amberol-win-x64-portable.zip
+            dist/amberol-win-x64-dotnet8.zip

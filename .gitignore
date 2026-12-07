@@ -1,40 +1,39 @@
-## Build outputs
-bin/
-obj/
+## Build & publish outputs
 [Bb]in/
-[Ob]j/
-**/bin/
-**/obj/
+[Oo]bj/
+**/[Bb]in/
+**/[Oo]bj/
+publish/
+release/
+dist/
+**/Output/*
+*.Publish.xml
+*.nupkg
+*.snupkg
 
-## User-specific files
+## Test & log outputs
+TestResults/
+*.trx
+*.coverage
+*.log
+
+## User-specific & IDE files
+.vs/
+.vscode/
+.idea/
 *.user
 *.userosscache
 *.suo
 *.userprefs
 *.docstates
-
-## IDEs and editors
-.vs/
-.idea/
 *.sln.iml
-.vscode/
-*.suo
+*.sln.docstates
 *.ntvs*
 *.njsproj
-*.sln.docstates
-*.suo
 
-# Output
-**/Output/*
-
-## OS files
+## OS & environment files
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-
-## Local settings
-.vs/
-*.suo
-*.user
-*.userosscache
-*.sln.docstates
+.DS_Store
+.env

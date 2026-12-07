@@ -3,6 +3,10 @@
 <div align="center">
   <img width="100" height="100" alt="Amberol logo emblem" src="icon.png" />
   <p>A lightweight, minimalist music player for Windows inspired by GNOME's Amberol, built natively on WPF, .NET 8, C#, and NAudio.</p>
+
+  [![Release](https://img.shields.io/github/v/release/MY-Jafari/amberol-windows?include_prereleases&style=for-the-badge&color=2563eb)](https://github.com/MY-Jafari/amberol-windows/releases/latest)
+  [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4?style=for-the-badge)](https://github.com/MY-Jafari/amberol-windows/releases/latest)
+  [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 </div>
 
 ## Features
@@ -33,8 +37,19 @@ _Screenshots placeholder — add screenshots of the main player, queue open, lyr
 ### Build & Run
 
 ```powershell
+git clone https://github.com/MY-Jafari/amberol-windows.git
+cd amberol-windows
 dotnet build -c Release
 .\bin\Release\net8.0-windows10.0.19041.0\amberol-win.exe
+```
+
+### Automated GitHub Releases
+
+Pushing a version tag matching `v*` triggers [release.yml](.github/workflows/release.yml) on GitHub Actions to build and publish `amberol-win-x64-portable.zip` (self-contained) and `amberol-win-x64-dotnet8.zip` (framework-dependent):
+
+```powershell
+git tag v2.1.0
+git push origin v2.1.0
 ```
 
 ### Debug Environment Variables
