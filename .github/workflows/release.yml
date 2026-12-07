@@ -47,14 +47,12 @@ jobs:
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
-          --no-restore
           -o publish/amberol-win-x64-portable
 
       - name: Publish Framework-Dependent (win-x64)
         run: >
           dotnet publish amberol-wpf.csproj -c Release -r win-x64
           --self-contained false
-          --no-restore
           -o publish/amberol-win-x64-dotnet8
 
       - name: Package Release Archives
