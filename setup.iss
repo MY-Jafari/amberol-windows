@@ -2,9 +2,14 @@
 ; Compile this script using the Inno Setup Compiler (ISCC)
 
 #define MyAppName "Amberol"
-#define MyAppVersion "2.0"
-#define MyAppPublisher "DChitale"
-#define MyAppURL "https://github.com/DChitale/amberol-windows"
+#ifndef MyAppVersion
+  #define MyAppVersion "2.2.0"
+#endif
+#ifndef PublishDir
+  #define PublishDir "publish\amberol-win-x64-portable"
+#endif
+#define MyAppPublisher "MY-Jafari"
+#define MyAppURL "https://github.com/MY-Jafari/amberol-windows"
 #define MyAppExeName "amberol-win.exe"
 
 [Setup]
@@ -19,8 +24,9 @@ DefaultDirName={autopf}\{#MyAppName}
 DisableProgramGroupPage=yes
 ; We require admin privileges to check registry and set up file associations properly
 PrivilegesRequired=admin
+OutputDir=dist
 OutputBaseFilename=AmberolSetup
-SetupIconFile=d:\Projects\amberol-windows\icon.ico
+SetupIconFile=icon.ico
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -34,7 +40,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "fileassoc"; Description: "Associate audio files with Amberol"; GroupDescription: "File Associations:"
 
 [Files]
-Source: "d:\Projects\amberol-windows\bin\Release\net8.0-windows10.0.19041.0\win-x64\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
