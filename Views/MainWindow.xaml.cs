@@ -57,6 +57,8 @@ namespace AmberolWpf.Views
         private readonly bool _useWin11Shell;
         private readonly double _shellPad;
         private int _panelAnimGeneration = 0;
+        private bool _coverShowingA = false;
+        private bool _backdropShowingA = false;
 
         public MainWindow()
         {
@@ -922,8 +924,7 @@ namespace AmberolWpf.Views
                 try
                 {
                     AudioEngine.Instance.PlayTrack(track.Path);
-                    PlayPauseIcon.Data = (Geometry)Application.Current.Resources["IconPause"];
-                    PlayPauseIcon.Margin = new Thickness(0, 0, 0, 0); // Reset offset margin
+                    UpdatePlayPauseVisual(isPlaying: true);
                 }
                 catch (Exception ex)
                 {
@@ -933,8 +934,7 @@ namespace AmberolWpf.Views
             else
             {
                 AudioEngine.Instance.Stop();
-                PlayPauseIcon.Data = (Geometry)Application.Current.Resources["IconPlay"];
-                PlayPauseIcon.Margin = new Thickness(4, 0, 0, 0); // Play button visual offset margin
+                UpdatePlayPauseVisual(isPlaying: false);
             }
         }
 
@@ -952,7 +952,7 @@ namespace AmberolWpf.Views
             }
         }
 
-        private BitmapImage LoadFullCoverArt(string trackPath)
+        private (BitmapImage? cover, BitmapImage? backdrop) LoadCoverPair(string trackPath)
         {
             try
             {
@@ -960,20 +960,10 @@ namespace AmberolWpf.Views
                 {
                     if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
                     {
-                        var picture = tagFile.Tag.Pictures[0];
-                        byte[] imgData = picture.Data.Data;
-                        using (var ms = new MemoryStream(imgData))
-                        {
-                            var bitmap = new BitmapImage();
-                            bitmap.BeginInit();
-                            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-                            bitmap.CacheOption = BitmapCacheOption.OnLoad; // Load immediately so the stream can be disposed
-                            bitmap.DecodePixelWidth = 200; // Limit image decode size! Huge RAM saver!
-                            bitmap.StreamSource = ms;
-                            bitmap.EndInit();
-                            bitmap.Freeze(); // Freeze to allow thread-safe usage and free stream resources!
-                            return bitmap;
-                        }
+                        byte[] imgData = tagFile.Tag.Pictures[0].Data.Data;
+                        var cover = DecodeBitmap(imgData, 200);
+                        var backdrop = DecodeBitmap(imgData, 48);
+                        return (cover, backdrop);
                     }
                 }
             }
@@ -981,69 +971,146 @@ namespace AmberolWpf.Views
             {
                 // Fallback
             }
-            return null;
+            return (null, null);
+        }
+
+        private static BitmapImage DecodeBitmap(byte[] imgData, int decodePixelWidth)
+        {
+            using var ms = new MemoryStream(imgData);
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.DecodePixelWidth = decodePixelWidth;
+            bitmap.StreamSource = ms;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
         }
 
         private void UpdateBackdrop(Track track)
         {
-            BitmapImage bitmap = LoadFullCoverArt(track.Path);
+            var (coverBitmap, backdropBitmap) = LoadCoverPair(track.Path);
 
-            UpdateAccentColor(ColorExtractor.ExtractAccentColor(bitmap));
+            UpdateAccentColor(ColorExtractor.ExtractAccentColor(coverBitmap));
+            CrossfadeCoverArt(coverBitmap);
+            CrossfadeBackdropImage(backdropBitmap);
 
-            if (bitmap != null)
+            if (coverBitmap != null)
             {
-                AlbumArtImage.Source = bitmap;
-                BlurredBgImage.Source = bitmap;
-
-                // Extract colors
-                var colors = ColorExtractor.ExtractColors(bitmap);
+                var colors = ColorExtractor.ExtractColors(coverBitmap);
                 if (colors.Count >= 4)
                 {
-                    LinearGradientRect.Fill = new LinearGradientBrush(colors[0], colors[2], 45.0);
-                    RadialGradientRect1.Fill = new RadialGradientBrush(colors[1], Color.FromArgb(0, 0, 0, 0))
-                    {
-                        Center = new Point(0.8, 0.1),
-                        GradientOrigin = new Point(0.8, 0.1),
-                        RadiusX = 0.6,
-                        RadiusY = 0.6
-                    };
-                    RadialGradientRect2.Fill = new RadialGradientBrush(colors[3], Color.FromArgb(0, 0, 0, 0))
-                    {
-                        Center = new Point(0.1, 0.9),
-                        GradientOrigin = new Point(0.1, 0.9),
-                        RadiusX = 0.6,
-                        RadiusY = 0.6
-                    };
+                    var dur = Motion.ColorDuration;
+                    Motion.AnimateColor(LinearStop0, colors[0], dur);
+                    Motion.AnimateColor(LinearStop1, colors[2], dur);
+                    Motion.AnimateColor(Radial1Stop0, colors[1], dur);
+                    Motion.AnimateColor(Radial2Stop0, colors[3], dur);
+                    return;
                 }
+            }
+
+            // Fallback dark gradient
+            var fallbackDur = Motion.ColorDuration;
+            Motion.AnimateColor(LinearStop0, Color.FromRgb(12, 18, 30), fallbackDur);
+            Motion.AnimateColor(LinearStop1, Color.FromRgb(24, 38, 56), fallbackDur);
+            Motion.AnimateColor(Radial1Stop0, Color.FromArgb(77, 30, 60, 45), fallbackDur);
+            Motion.AnimateColor(Radial2Stop0, Color.FromArgb(61, 40, 25, 55), fallbackDur);
+        }
+
+        private void CrossfadeCoverArt(BitmapImage? nextBitmap)
+        {
+            var incoming = _coverShowingA ? AlbumArtImageB : AlbumArtImageA;
+            var outgoing = _coverShowingA ? AlbumArtImageA : AlbumArtImageB;
+            _coverShowingA = !_coverShowingA;
+
+            var dur = Motion.EnterDuration;
+            incoming.Source = nextBitmap;
+
+            if (nextBitmap != null)
+            {
+                if (dur == TimeSpan.Zero)
+                {
+                    incoming.Opacity = 1.0;
+                    outgoing.Opacity = 0.0;
+                    outgoing.Source = null;
+                    return;
+                }
+
+                var scale = (ScaleTransform)incoming.RenderTransform;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.98, 1.0, dur) { EasingFunction = Motion.EaseOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.98, 1.0, dur) { EasingFunction = Motion.EaseOut });
+                Motion.AnimateOpacity(incoming, 1.0, dur, Motion.EaseOut);
             }
             else
             {
-                AlbumArtImage.Source = null;
-                BlurredBgImage.Source = null;
-
-                // Fallback dark gradient
-                LinearGradientRect.Fill = new LinearGradientBrush(Color.FromRgb(12, 18, 30), Color.FromRgb(24, 38, 56), 45.0);
-                RadialGradientRect1.Fill = new RadialGradientBrush(Color.FromRgb(30, 60, 45), Color.FromArgb(0, 0, 0, 0))
-                {
-                    Center = new Point(0.8, 0.1),
-                    RadiusX = 0.6,
-                    RadiusY = 0.6
-                };
-                RadialGradientRect2.Fill = new RadialGradientBrush(Color.FromRgb(40, 25, 55), Color.FromArgb(0, 0, 0, 0))
-                {
-                    Center = new Point(0.1, 0.9),
-                    RadiusX = 0.6,
-                    RadiusY = 0.6
-                };
+                Motion.AnimateOpacity(incoming, 0.0, dur, Motion.EaseOut);
             }
+
+            Motion.AnimateOpacity(outgoing, 0.0, dur, Motion.EaseIn, () =>
+            {
+                if (outgoing.Opacity < 0.01)
+                {
+                    outgoing.Source = null;
+                }
+            });
+        }
+
+        private void CrossfadeBackdropImage(BitmapImage? nextBackdrop)
+        {
+            var incoming = _backdropShowingA ? BackdropImageB : BackdropImageA;
+            var outgoing = _backdropShowingA ? BackdropImageA : BackdropImageB;
+            _backdropShowingA = !_backdropShowingA;
+
+            var dur = Motion.ColorDuration;
+            incoming.Source = nextBackdrop;
+
+            double targetOpacity = nextBackdrop != null ? 0.32 : 0.0;
+            Motion.AnimateOpacity(incoming, targetOpacity, dur, Motion.EaseInOut);
+            Motion.AnimateOpacity(outgoing, 0.0, dur, Motion.EaseInOut, () =>
+            {
+                if (outgoing.Opacity < 0.01)
+                {
+                    outgoing.Source = null;
+                }
+            });
         }
 
         private void UpdateAccentColor(Color accentColor)
         {
             if (Application.Current?.Resources["AccentBrush"] is SolidColorBrush accentBrush)
             {
-                accentBrush.Color = accentColor;
+                Motion.AnimateColor(accentBrush, accentColor, Motion.ColorDuration);
             }
+        }
+
+        private void UpdatePlayPauseVisual(bool isPlaying)
+        {
+            var dur = Motion.Duration(150);
+            var showPath = isPlaying ? PauseIconPath : PlayIconPath;
+            var hidePath = isPlaying ? PlayIconPath : PauseIconPath;
+
+            var showScale = (ScaleTransform)showPath.RenderTransform;
+            var hideScale = (ScaleTransform)hidePath.RenderTransform;
+
+            if (dur == TimeSpan.Zero)
+            {
+                showPath.Opacity = 1.0;
+                showScale.ScaleX = 1.0;
+                showScale.ScaleY = 1.0;
+                hidePath.Opacity = 0.0;
+                hideScale.ScaleX = 0.85;
+                hideScale.ScaleY = 0.85;
+                return;
+            }
+
+            Motion.AnimateOpacity(showPath, 1.0, dur, Motion.EaseOut);
+            showScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.85, 1.0, dur) { EasingFunction = Motion.EaseOut });
+            showScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.85, 1.0, dur) { EasingFunction = Motion.EaseOut });
+
+            Motion.AnimateOpacity(hidePath, 0.0, dur, Motion.EaseIn);
+            hideScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.85, dur) { EasingFunction = Motion.EaseIn });
+            hideScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.85, dur) { EasingFunction = Motion.EaseIn });
         }
 
         private void UpdateFavoriteStarVisual(bool isFav)
@@ -1113,7 +1180,7 @@ namespace AmberolWpf.Views
             outerGrid.Children.Add(cardBorder);
             dialog.Content = outerGrid;
 
-            if (SystemParameters.ClientAreaAnimation)
+            if (!Motion.IsReducedMotion)
             {
                 outerGrid.Opacity = 0;
                 var scale = (ScaleTransform)cardBorder.RenderTransform;
@@ -1122,11 +1189,10 @@ namespace AmberolWpf.Views
 
                 dialog.Loaded += (s, e) =>
                 {
-                    var dur = TimeSpan.FromMilliseconds(160);
-                    var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-                    outerGrid.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease });
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease });
+                    var dur = Motion.DialogEnterDuration;
+                    outerGrid.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = Motion.EaseOut });
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = Motion.EaseOut });
+                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = Motion.EaseOut });
                 };
             }
 
@@ -1335,13 +1401,31 @@ namespace AmberolWpf.Views
 
         private void AnimateLyricLine(TextBlock textBlock, bool active)
         {
-            var opacityAnim = new DoubleAnimation
+            var dur = Motion.Duration(220);
+            if (textBlock.RenderTransform is not ScaleTransform scale)
             {
-                To = active ? 1.0 : 0.40,
-                Duration = TimeSpan.FromMilliseconds(200)
-            };
+                scale = new ScaleTransform(1.0, 1.0);
+                textBlock.RenderTransformOrigin = new Point(0.0, 0.5);
+                textBlock.RenderTransform = scale;
+            }
 
-            textBlock.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
+            double targetOpacity = active ? 1.0 : 0.40;
+            double targetScale = active ? 1.04 : 0.96;
+
+            Motion.AnimateOpacity(textBlock, targetOpacity, dur, Motion.EaseOut);
+            if (dur == TimeSpan.Zero)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = targetScale;
+                scale.ScaleY = targetScale;
+            }
+            else
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(targetScale, dur) { EasingFunction = Motion.EaseOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(targetScale, dur) { EasingFunction = Motion.EaseOut });
+            }
+
             textBlock.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
         }
 
@@ -1360,13 +1444,20 @@ namespace AmberolWpf.Views
                 double scrollOffset = blockY + LyricsStackPanel.Margin.Top - (viewportHeight / 2) + (activeBlock.ActualHeight / 2);
                 scrollOffset = Math.Max(0, scrollOffset);
 
+                var dur = Motion.Duration(350);
+                if (dur == TimeSpan.Zero)
+                {
+                    LyricsScrollViewer.ScrollToVerticalOffset(scrollOffset);
+                    return;
+                }
+
                 // Smooth scroll animation
                 var storyboard = new Storyboard();
                 var animation = new DoubleAnimation
                 {
                     To = scrollOffset,
-                    Duration = TimeSpan.FromMilliseconds(400),
-                    DecelerationRatio = 0.5
+                    Duration = dur,
+                    EasingFunction = Motion.EaseOut
                 };
                 Storyboard.SetTarget(animation, LyricsScrollViewer);
                 Storyboard.SetTargetProperty(animation, new PropertyPath(ScrollViewerBehavior.VerticalOffsetProperty));
@@ -1469,8 +1560,7 @@ namespace AmberolWpf.Views
             if (AudioEngine.Instance.IsPlaying)
             {
                 AudioEngine.Instance.Pause();
-                PlayPauseIcon.Data = (Geometry)Application.Current.Resources["IconPlay"];
-                PlayPauseIcon.Margin = new Thickness(4, 0, 0, 0); // Visual offset center
+                UpdatePlayPauseVisual(isPlaying: false);
                 _smtcService?.SetPlaybackStatus(false);
             }
             else
@@ -1486,8 +1576,7 @@ namespace AmberolWpf.Views
                 else
                 {
                     AudioEngine.Instance.Play();
-                    PlayPauseIcon.Data = (Geometry)Application.Current.Resources["IconPause"];
-                    PlayPauseIcon.Margin = new Thickness(0, 0, 0, 0); // No offset when paused
+                    UpdatePlayPauseVisual(isPlaying: true);
                     _smtcService?.SetPlaybackStatus(true);
                 }
             }
@@ -2164,8 +2253,9 @@ namespace AmberolWpf.Views
             BottomToolbarPanel.Visibility = Visibility.Collapsed;
 
             // Clear background and album art images
-            BlurredBgImage.Source = null;
-            AlbumArtImage.Source = null;
+            CrossfadeBackdropImage(null);
+            CrossfadeCoverArt(null);
+            UpdateAccentColor(ColorExtractor.DefaultAccentColor);
 
             // Collapse sidebars
             SetPanelState(false, false);
@@ -2210,9 +2300,8 @@ namespace AmberolWpf.Views
             _isLyricsPaneOpen = lyricsOpen;
 
             int generation = ++_panelAnimGeneration;
-            TimeSpan duration = SystemParameters.ClientAreaAnimation
-                ? TimeSpan.FromMilliseconds(250)
-                : TimeSpan.Zero;
+            TimeSpan queueDur = queueOpen ? Motion.EnterDuration : Motion.ExitDuration;
+            TimeSpan lyricsDur = lyricsOpen ? Motion.EnterDuration : Motion.ExitDuration;
 
             double targetContentWidth = ColumnWidth + (queueOpen ? ColumnWidth : 0) + (lyricsOpen ? ColumnWidth : 0);
             double targetWindowWidth = targetContentWidth + _shellPad * 2;
@@ -2247,12 +2336,13 @@ namespace AmberolWpf.Views
             }
 
             var queueTransform = (TranslateTransform)QueuePane.RenderTransform;
-            if (queueOpen != wasQueueOpen || duration == TimeSpan.Zero)
+            if (queueOpen != wasQueueOpen || queueDur == TimeSpan.Zero)
             {
                 double queueTargetX = queueOpen ? 0 : ColumnWidth;
-                var queueAnim = new DoubleAnimation(queueTransform.X, queueTargetX, duration)
+                var queueEase = queueOpen ? Motion.EaseOut : Motion.EaseIn;
+                var queueAnim = new DoubleAnimation(queueTransform.X, queueTargetX, queueDur)
                 {
-                    EasingFunction = new CubicEase { EasingMode = queueOpen ? EasingMode.EaseOut : EasingMode.EaseIn }
+                    EasingFunction = queueEase
                 };
 
                 if (!queueOpen && wasQueueOpen)
@@ -2266,15 +2356,29 @@ namespace AmberolWpf.Views
                 }
 
                 queueTransform.BeginAnimation(TranslateTransform.XProperty, queueAnim);
+                Motion.AnimateOpacity(QueuePane, queueOpen ? 1.0 : 0.0, queueDur, queueEase);
+
+                // Subtle 40ms stagger on inner playlists section when opening
+                if (queueOpen && queueDur > TimeSpan.Zero)
+                {
+                    var playlistsTx = (TranslateTransform)QueuePlaylistsSection.RenderTransform;
+                    var staggerAnim = new DoubleAnimation(16, 0, queueDur)
+                    {
+                        BeginTime = TimeSpan.FromMilliseconds(40),
+                        EasingFunction = Motion.EaseOut
+                    };
+                    playlistsTx.BeginAnimation(TranslateTransform.XProperty, staggerAnim);
+                }
             }
 
             var lyricsTransform = (TranslateTransform)LyricsPane.RenderTransform;
-            if (lyricsOpen != wasLyricsOpen || duration == TimeSpan.Zero)
+            if (lyricsOpen != wasLyricsOpen || lyricsDur == TimeSpan.Zero)
             {
                 double lyricsTargetX = lyricsOpen ? 0 : -ColumnWidth;
-                var lyricsAnim = new DoubleAnimation(lyricsTransform.X, lyricsTargetX, duration)
+                var lyricsEase = lyricsOpen ? Motion.EaseOut : Motion.EaseIn;
+                var lyricsAnim = new DoubleAnimation(lyricsTransform.X, lyricsTargetX, lyricsDur)
                 {
-                    EasingFunction = new CubicEase { EasingMode = lyricsOpen ? EasingMode.EaseOut : EasingMode.EaseIn }
+                    EasingFunction = lyricsEase
                 };
 
                 if (!lyricsOpen && wasLyricsOpen)
@@ -2288,6 +2392,7 @@ namespace AmberolWpf.Views
                 }
 
                 lyricsTransform.BeginAnimation(TranslateTransform.XProperty, lyricsAnim);
+                Motion.AnimateOpacity(LyricsPane, lyricsOpen ? 1.0 : 0.0, lyricsDur, lyricsEase);
             }
         }
 
@@ -2338,20 +2443,38 @@ namespace AmberolWpf.Views
         private void EqualizerButton_Click(object sender, RoutedEventArgs e)
         {
             EqDialogOverlay.Visibility = Visibility.Visible;
-            
-            // Fade-in overlay
-            var fadeAnim = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(200));
-            EqDialogOverlay.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+            var dur = Motion.DialogEnterDuration;
+            Motion.AnimateOpacity(EqDialogOverlay, 1.0, dur, Motion.EaseOut);
+
+            var scale = (ScaleTransform)EqCardBorder.RenderTransform;
+            if (dur == TimeSpan.Zero)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = 1.0;
+                scale.ScaleY = 1.0;
+            }
+            else
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = Motion.EaseOut });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = Motion.EaseOut });
+            }
         }
 
         private void CloseEq_Click(object sender, RoutedEventArgs e)
         {
-            var fadeAnim = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(150));
-            fadeAnim.Completed += (s, ev) =>
+            var dur = Motion.DialogExitDuration;
+            var scale = (ScaleTransform)EqCardBorder.RenderTransform;
+            if (dur > TimeSpan.Zero)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 0.96, dur) { EasingFunction = Motion.EaseIn });
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.96, dur) { EasingFunction = Motion.EaseIn });
+            }
+
+            Motion.AnimateOpacity(EqDialogOverlay, 0.0, dur, Motion.EaseIn, () =>
             {
                 EqDialogOverlay.Visibility = Visibility.Collapsed;
-            };
-            EqDialogOverlay.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+            });
         }
 
         private void EqOverlay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -2393,6 +2516,32 @@ namespace AmberolWpf.Views
             var track = (Track)button.Tag;
             if (track == null) return;
 
+            int idx = _browsedQueue.IndexOf(track);
+            if (idx < 0) return;
+
+            var container = QueueListBox.ItemContainerGenerator.ContainerFromIndex(idx) as ListBoxItem;
+            var dur = Motion.Duration(180);
+            if (container != null && dur > TimeSpan.Zero)
+            {
+                var scale = new ScaleTransform(1.0, 1.0);
+                container.RenderTransformOrigin = new Point(0.5, 0.0);
+                container.RenderTransform = scale;
+
+                var fadeAnim = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = Motion.EaseIn };
+                var scaleAnim = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = Motion.EaseIn };
+                fadeAnim.Completed += (s, ev) => CompleteRemoveFromQueue(track);
+
+                container.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+            }
+            else
+            {
+                CompleteRemoveFromQueue(track);
+            }
+        }
+
+        private void CompleteRemoveFromQueue(Track track)
+        {
             int idx = _browsedQueue.IndexOf(track);
             if (idx >= 0)
             {
@@ -2453,39 +2602,21 @@ namespace AmberolWpf.Views
         private void ShuffleButton_Click(object sender, RoutedEventArgs e)
         {
             _isShuffle = !_isShuffle;
-            
-            // Update button visual state
-            if (_isShuffle)
-            {
-                ShuffleButton.ToolTip = "Shuffle On";
-                var path = (System.Windows.Shapes.Path)ShuffleButton.Content;
-                path.Fill = new SolidColorBrush(Color.FromArgb(242, 255, 255, 255)); // Bright white
-            }
-            else
-            {
-                ShuffleButton.ToolTip = "Shuffle Off";
-                var path = (System.Windows.Shapes.Path)ShuffleButton.Content;
-                path.Fill = new SolidColorBrush(Color.FromArgb(102, 255, 255, 255)); // Translucent white (40%)
-            }
+            ShuffleButton.ToolTip = _isShuffle ? "Shuffle On" : "Shuffle Off";
+
+            var path = (System.Windows.Shapes.Path)ShuffleButton.Content;
+            path.Fill = _isShuffle ? (Brush)FindResource("AccentBrush") : Brushes.White;
+            Motion.AnimateOpacity(path, _isShuffle ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
         }
 
         private void RepeatButton_Click(object sender, RoutedEventArgs e)
         {
             _isRepeat = !_isRepeat;
-            
-            // Update button visual state
-            if (_isRepeat)
-            {
-                RepeatButton.ToolTip = "Repeat On";
-                var path = (System.Windows.Shapes.Path)RepeatButton.Content;
-                path.Fill = new SolidColorBrush(Color.FromArgb(242, 255, 255, 255)); // Bright white
-            }
-            else
-            {
-                RepeatButton.ToolTip = "Repeat Off";
-                var path = (System.Windows.Shapes.Path)RepeatButton.Content;
-                path.Fill = new SolidColorBrush(Color.FromArgb(102, 255, 255, 255)); // Translucent white (40%)
-            }
+            RepeatButton.ToolTip = _isRepeat ? "Repeat On" : "Repeat Off";
+
+            var path = (System.Windows.Shapes.Path)RepeatButton.Content;
+            path.Fill = _isRepeat ? (Brush)FindResource("AccentBrush") : Brushes.White;
+            Motion.AnimateOpacity(path, _isRepeat ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
         }
 
         #endregion

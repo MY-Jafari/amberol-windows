@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib"
+                    xmlns:helpers="clr-namespace:AmberolWpf.Helpers">
 
     <!-- ==================== TYPOGRAPHY ==================== -->
     <FontFamily x:Key="AmberolFontFamily">pack://application:,,,/font/#Google Sans, Segoe UI</FontFamily>
@@ -150,6 +151,7 @@
         <Setter Property="Padding" Value="10,6"/>
         <Setter Property="FontSize" Value="11.5"/>
         <Setter Property="HasDropShadow" Value="False"/>
+        <Setter Property="helpers:Motion.PopupMotion" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ToolTip}">
@@ -224,21 +226,31 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="6"/>
         <Setter Property="HasDropShadow" Value="False"/>
+        <Setter Property="helpers:Motion.PopupMotion" Value="True"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type ContextMenu}">
-                    <Border Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{StaticResource RadiusPopup}"
-                            Padding="{TemplateBinding Padding}">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="16" Color="Black" Opacity="0.45" ShadowDepth="4" Direction="270"/>
-                        </Border.Effect>
-                        <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
-                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
-                        </ScrollViewer>
-                    </Border>
+                    <Grid>
+                        <Border Background="{StaticResource SurfaceBrush}"
+                                CornerRadius="{StaticResource RadiusPopup}"
+                                IsHitTestVisible="False">
+                            <Border.CacheMode>
+                                <BitmapCache/>
+                            </Border.CacheMode>
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="16" Color="Black" Opacity="0.45" ShadowDepth="4" Direction="270"/>
+                            </Border.Effect>
+                        </Border>
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{StaticResource RadiusPopup}"
+                                Padding="{TemplateBinding Padding}">
+                            <ScrollViewer SnapsToDevicePixels="True" VerticalScrollBarVisibility="Auto">
+                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -306,7 +318,8 @@
                                    Focusable="False"
                                    IsOpen="{TemplateBinding IsSubmenuOpen}"
                                    Placement="Right"
-                                   PopupAnimation="Fade">
+                                   PopupAnimation="None"
+                                   helpers:Motion.PopupMotion="True">
                                 <Border Background="{StaticResource SurfaceElevatedBrush}"
                                         BorderBrush="{StaticResource OutlineBrush}"
                                         BorderThickness="1"
@@ -377,10 +390,10 @@
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="border"
                                                          Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                                         To="1.05" Duration="0:0:0.1"/>
+                                                         To="1.04" Duration="0:0:0.12"/>
                                         <DoubleAnimation Storyboard.TargetName="border"
                                                          Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                         To="1.05" Duration="0:0:0.1"/>
+                                                         To="1.04" Duration="0:0:0.12"/>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.EnterActions>
@@ -389,21 +402,40 @@
                                     <Storyboard>
                                         <DoubleAnimation Storyboard.TargetName="border"
                                                          Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
-                                                         To="1.0" Duration="0:0:0.1"/>
+                                                         To="1.0" Duration="0:0:0.12"/>
                                         <DoubleAnimation Storyboard.TargetName="border"
                                                          Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
-                                                         To="1.0" Duration="0:0:0.1"/>
+                                                         To="1.0" Duration="0:0:0.12"/>
                                     </Storyboard>
                                 </BeginStoryboard>
                             </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="border" Property="Background" Value="{StaticResource PressedBrush}"/>
-                            <Setter TargetName="border" Property="RenderTransform">
-                                <Setter.Value>
-                                    <ScaleTransform ScaleX="0.95" ScaleY="0.95"/>
-                                </Setter.Value>
-                            </Setter>
+                            <Trigger.EnterActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="border"
+                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                         To="0.94" Duration="0:0:0.08"/>
+                                        <DoubleAnimation Storyboard.TargetName="border"
+                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                         To="0.94" Duration="0:0:0.08"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.EnterActions>
+                            <Trigger.ExitActions>
+                                <BeginStoryboard>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="border"
+                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                         To="1.0" Duration="0:0:0.12"/>
+                                        <DoubleAnimation Storyboard.TargetName="border"
+                                                         Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                         To="1.0" Duration="0:0:0.12"/>
+                                    </Storyboard>
+                                </BeginStoryboard>
+                            </Trigger.ExitActions>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="border" Property="Opacity" Value="0.4"/>
@@ -616,7 +648,8 @@
                                IsOpen="{TemplateBinding IsDropDownOpen}"
                                AllowsTransparency="True"
                                Focusable="False"
-                               PopupAnimation="Fade">
+                               PopupAnimation="None"
+                               helpers:Motion.PopupMotion="True">
                             <Grid x:Name="DropDown" SnapsToDevicePixels="True" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="0,4,0,0">
                                 <Border x:Name="DropDownBorder"
                                         Background="{StaticResource SurfaceElevatedBrush}"

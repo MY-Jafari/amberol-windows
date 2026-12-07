@@ -34,24 +34,23 @@
         <!-- Full-window rounded shell container -->
         <Border x:Name="ShellBorder" CornerRadius="8" ClipToBounds="True" BorderBrush="#26FFFFFF" BorderThickness="1" Background="#FF12131A" SizeChanged="ShellBorder_SizeChanged">
             <Grid>
-                <!-- Dynamic Backdrop Layer (fills the entire shell) -->
+                <!-- Dynamic Backdrop Layer (fills the entire shell, cached, no live BlurEffect) -->
                 <Grid x:Name="BackdropGrid">
-                    <!-- Blurred album cover art (Layer 1) -->
-                    <Image x:Name="BlurredBgImage" Stretch="UniformToFill" Opacity="0.25">
-                        <Image.Effect>
-                            <BlurEffect Radius="48" KernelType="Gaussian"/>
-                        </Image.Effect>
-                    </Image>
+                    <Grid.CacheMode>
+                        <BitmapCache/>
+                    </Grid.CacheMode>
+                    <!-- Stacked tiny-decoded cover images for smooth crossfade -->
+                    <Image x:Name="BackdropImageA" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Image x:Name="BackdropImageB" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
 
                 <!-- Dynamic Gradients (Layers 2, 3, 4) -->
-                <Grid x:Name="GradientBgGrid" Opacity="0.45">
+                <Grid x:Name="GradientBgGrid" Opacity="0.55">
                     <!-- Base linear gradient -->
                     <Rectangle x:Name="LinearGradientRect" Stretch="Fill">
                         <Rectangle.Fill>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                <GradientStop Color="#FF0B0C10" Offset="0"/>
-                                <GradientStop Color="#FF1F2833" Offset="0.5"/>
-                                <GradientStop Color="#FF0B0C10" Offset="1"/>
+                                <GradientStop x:Name="LinearStop0" Color="#FF0C121E" Offset="0"/>
+                                <GradientStop x:Name="LinearStop1" Color="#FF182638" Offset="1"/>
                             </LinearGradientBrush>
                         </Rectangle.Fill>
                     </Rectangle>
@@ -60,7 +59,7 @@
                     <Rectangle x:Name="RadialGradientRect1" Stretch="Fill">
                         <Rectangle.Fill>
                             <RadialGradientBrush Center="0.8,0.1" GradientOrigin="0.8,0.1" RadiusX="0.6" RadiusY="0.6">
-                                <GradientStop Color="#4D59A073" Offset="0"/>
+                                <GradientStop x:Name="Radial1Stop0" Color="#4D1E3C2D" Offset="0"/>
                                 <GradientStop Color="#00000000" Offset="1"/>
                             </RadialGradientBrush>
                         </Rectangle.Fill>
@@ -70,15 +69,15 @@
                     <Rectangle x:Name="RadialGradientRect2" Stretch="Fill">
                         <Rectangle.Fill>
                             <RadialGradientBrush Center="0.1,0.9" GradientOrigin="0.1,0.9" RadiusX="0.6" RadiusY="0.6">
-                                <GradientStop Color="#3D455012" Offset="0"/>
+                                <GradientStop x:Name="Radial2Stop0" Color="#3D281937" Offset="0"/>
                                 <GradientStop Color="#00000000" Offset="1"/>
                             </RadialGradientBrush>
                         </Rectangle.Fill>
                     </Rectangle>
                 </Grid>
 
-                <!-- Frosted Glass Overlay (Layer 5) -->
-                <Border Background="#3D000000" BorderBrush="Transparent" BorderThickness="0" />
+                <!-- Darkening overlay for readable contrast -->
+                <Border Background="#47000000" BorderBrush="Transparent" BorderThickness="0" />
             </Grid>
 
         <!-- ================= MAIN THREE-COLUMN GRID ================= -->
@@ -118,7 +117,10 @@
                 </Grid>
 
                 <!-- Row 2: Playlists Section -->
-                <Grid Grid.Row="2" Margin="0,4,0,12">
+                <Grid x:Name="QueuePlaylistsSection" Grid.Row="2" Margin="0,4,0,12">
+                    <Grid.RenderTransform>
+                        <TranslateTransform X="0"/>
+                    </Grid.RenderTransform>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -133,6 +135,7 @@
                     
                     <ListBox x:Name="PlaylistsListBox" Grid.Row="1" Background="Transparent" BorderThickness="0" SelectionChanged="PlaylistsListBox_SelectionChanged"
                              ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
+                             helpers:Motion.SmoothScroll="True"
                              VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
@@ -165,6 +168,7 @@
                 <!-- Row 4: Queue List -->
                 <ListBox x:Name="QueueListBox" Grid.Row="4" Background="Transparent" BorderThickness="0" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="QueueListBox_SelectionChanged"
                          ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
+                         helpers:Motion.SmoothScroll="True"
                          VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
@@ -176,7 +180,29 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <Border Grid.Column="0" Width="36" Height="36" CornerRadius="8" ClipToBounds="True" Background="#33FFFFFF" Margin="0,0,10,0">
-                                    <Image Source="{Binding CoverArt, Converter={StaticResource Base64ToImageConverter}}" Stretch="UniformToFill"/>
+                                    <Grid>
+                                        <Image Source="{Binding CoverArt, Converter={StaticResource Base64ToImageConverter}}" Stretch="UniformToFill"/>
+                                        <!-- Animated 3-bar Now Playing indicator -->
+                                        <Border x:Name="NowPlayingOverlay" Background="#8C000000" Visibility="Collapsed">
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Rectangle x:Name="Bar1" Width="2.5" Height="12" Fill="White" RadiusX="1" RadiusY="1" Margin="1,0" RenderTransformOrigin="0.5,1">
+                                                    <Rectangle.RenderTransform>
+                                                        <ScaleTransform ScaleY="0.5"/>
+                                                    </Rectangle.RenderTransform>
+                                                </Rectangle>
+                                                <Rectangle x:Name="Bar2" Width="2.5" Height="12" Fill="White" RadiusX="1" RadiusY="1" Margin="1,0" RenderTransformOrigin="0.5,1">
+                                                    <Rectangle.RenderTransform>
+                                                        <ScaleTransform ScaleY="0.9"/>
+                                                    </Rectangle.RenderTransform>
+                                                </Rectangle>
+                                                <Rectangle x:Name="Bar3" Width="2.5" Height="12" Fill="White" RadiusX="1" RadiusY="1" Margin="1,0" RenderTransformOrigin="0.5,1">
+                                                    <Rectangle.RenderTransform>
+                                                        <ScaleTransform ScaleY="0.6"/>
+                                                    </Rectangle.RenderTransform>
+                                                </Rectangle>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding Title}" Foreground="White" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
@@ -187,6 +213,23 @@
                                     <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                                 </Button>
                             </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                    <Setter TargetName="NowPlayingOverlay" Property="Visibility" Value="Visible"/>
+                                    <DataTrigger.EnterActions>
+                                        <BeginStoryboard x:Name="NowPlayingBarsSb">
+                                            <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                                                <DoubleAnimation Storyboard.TargetName="Bar1" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="0.35" To="0.95" Duration="0:0:0.42"/>
+                                                <DoubleAnimation Storyboard.TargetName="Bar2" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="0.95" To="0.30" Duration="0:0:0.34"/>
+                                                <DoubleAnimation Storyboard.TargetName="Bar3" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" From="0.45" To="1.00" Duration="0:0:0.48"/>
+                                            </Storyboard>
+                                        </BeginStoryboard>
+                                    </DataTrigger.EnterActions>
+                                    <DataTrigger.ExitActions>
+                                        <StopStoryboard BeginStoryboardName="NowPlayingBarsSb"/>
+                                    </DataTrigger.ExitActions>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
@@ -266,8 +309,17 @@
                             <Border Background="#1AFFFFFF">
                                 <Path Data="{StaticResource IconMusicNote}" Fill="#B3FFFFFF" Width="60" Height="60" Stretch="Uniform"/>
                             </Border>
-                            <!-- Album art image -->
-                            <Image x:Name="AlbumArtImage" Stretch="UniformToFill"/>
+                            <!-- Album art crossfade layers -->
+                            <Image x:Name="AlbumArtImageA" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                <Image.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                </Image.RenderTransform>
+                            </Image>
+                            <Image x:Name="AlbumArtImageB" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                <Image.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                </Image.RenderTransform>
+                            </Image>
                         </Grid>
                     </Border>
                     </Grid>
@@ -349,7 +401,18 @@
                         </Button>
                         <!-- Play/Pause -->
                         <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Margin="16,0,16,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" VerticalAlignment="Center">
-                            <Path x:Name="PlayPauseIcon" Data="{StaticResource IconPlay}" Fill="White" Width="22" Height="22" Stretch="Uniform" Margin="4,0,0,0"/>
+                            <Grid Width="24" Height="24">
+                                <Path x:Name="PlayIconPath" Data="{StaticResource IconPlay}" Fill="White" Width="22" Height="22" Stretch="Uniform" Margin="3,0,0,0" Opacity="1" RenderTransformOrigin="0.5,0.5">
+                                    <Path.RenderTransform>
+                                        <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                                <Path x:Name="PauseIconPath" Data="{StaticResource IconPause}" Fill="White" Width="22" Height="22" Stretch="Uniform" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                    <Path.RenderTransform>
+                                        <ScaleTransform ScaleX="0.85" ScaleY="0.85"/>
+                                    </Path.RenderTransform>
+                                </Path>
+                            </Grid>
                         </Button>
                         <!-- Next -->
                         <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="NextButton_Click" ToolTip="Next Track" VerticalAlignment="Center">
@@ -375,7 +438,10 @@
 
                 <!-- Mini Equalizer Dialog Overlay Panel (Semi-transparent floating border restricted to Column 1) -->
                 <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="7" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
-                    <Border Width="320" Background="{StaticResource SurfaceElevatedBrush}" CornerRadius="16" BorderBrush="{StaticResource OutlineBrush}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown">
+                    <Border x:Name="EqCardBorder" Width="320" Background="{StaticResource SurfaceElevatedBrush}" CornerRadius="16" BorderBrush="{StaticResource OutlineBrush}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown" RenderTransformOrigin="0.5,0.5">
+                        <Border.RenderTransform>
+                            <ScaleTransform ScaleX="1" ScaleY="1"/>
+                        </Border.RenderTransform>
                         <Border.Effect>
                             <DropShadowEffect BlurRadius="24" Color="Black" Opacity="0.5" ShadowDepth="6" Direction="270"/>
                         </Border.Effect>
