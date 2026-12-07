@@ -1,94 +1,84 @@
 # Amberol Windows
+
 <div align="center">
-<img width="100" height="100" alt="Amberol logo emblem" src="https://raw.githubusercontent.com/DChitale/amberol-windows/v2/icon.ico" />
-</div>
-<div align="center">
-  <p>A lightweight, minimalist music player for Windows. Replicating the aesthetic of GNOME's Amberol, built natively on WPF, C#, and NAudio.</p>
-  
-  [![Version](https://img.shields.io/github/v/release/DChitale/amberol-windows?include_prereleases&style=for-the-badge&color=2563eb&label=version)](https://github.com/DChitale/amberol-windows/releases/latest)
-  [![Platform](https://img.shields.io/badge/platform-Windows-0078d4?style=for-the-badge)](https://github.com/DChitale/amberol-windows/releases/latest)
-  [![C#](https://img.shields.io/badge/C%23-Backend-178600?style=for-the-badge&logo=c-sharp&logoColor=white)](https://dotnet.microsoft.com/)
-  [![License](https://img.shields.io/badge/license-MIT-3da639?style=for-the-badge)](LICENSE)
+  <img width="100" height="100" alt="Amberol logo emblem" src="icon.png" />
+  <p>A lightweight, minimalist music player for Windows inspired by GNOME's Amberol, built natively on WPF, .NET 8, C#, and NAudio.</p>
 </div>
 
 ## Features
- 
-- **Minimalist & Adaptive UI:** Clean flat design with solid charcoal backdrops, smooth slide-out panel animations, and dynamic album-art colors.
-- **Word-by-Word Synced Lyrics:** Full parsing of standard and enhanced `.lrc` files with fluid, real-time karaoke-style word highlighting and Apple Music-style active word glow effects.
-- **Drag and Drop Support:** Load and play tracks instantly by dragging and dropping individual audio files or entire directories directly into the player.
-- **Advanced Audio Engine:** Powered by NAudio with a 10-band Equalizer, gapless playback, repeat/shuffle logic, and custom equalizer presets.
-- **Opus & Ogg Playback:** Native stream decoding for Opus files (.opus, .ogg) using the Concentus library.
-- **Playlist Management:** Complete support for creating custom playlists, organizing tracks, deleting playlists, and a context menu for adding songs.
-- **Optimized Memory Footprint:** Built natively with WPF to keep resource utilization down.
-- **Built-in Cache Utility:** Instantly clear cached tracks, scanned folders, and image thumbnail cache with one click.
----
- 
-## Supported Formats
- 
-- MP3 (`.mp3`)
-- WAV (`.wav`)
-- FLAC (`.flac`)
-- Ogg Vorbis (`.ogg`)
-- Opus (`.opus`)
-- AAC (`.aac`)
-- M4A / ALAC (`.m4a`)
-- WMA (`.wma`)
----
- 
+
+- **Adaptive Rounded Window Shell:** Native 8px rounded corners and DWM shadow on Windows 11, with an 8px rounded translucent shell and cached soft drop shadow on Windows 10 (2004+). Vertical-only resizing with responsive square cover art.
+- **Cover-Derived Dynamic Theme:** Accent colors and multi-layer background gradients smoothly crossfade and adapt to the current album art, with contrast-safe darkening overlays.
+- **Real Audio Waveform Seek Bar:** Background-computed 256-bucket RMS+peak waveform (`WaveformService` with disk cache) rendered in a single `DrawingContext` pass (`WaveformControl`) with drag-seeking and time preview tooltip.
+- **Fluid Motion System:** Central `Motion` timing/easing system with cover/backdrop crossfades, panel slide/stagger animations, smooth wheel scrolling, animated now-playing bars, and full respect for Windows "Animation effects" (`SystemParameters.ClientAreaAnimation`).
+- **Perceptual Volume & Audio Safety:** Smooth `position^2` perceptual volume popover, 30ms gain ramping, 80ms anti-pop Play/Pause fades, soft-knee output limiter after EQ, and ReplayGain (`Off` / `Track` / `Album`, including Opus `R128_*` tags).
+- **Queue & Session Restore:** Full queue/track/position/panel/shuffle/repeat/speed restore (paused on launch), queue search/filter, drag-to-reorder, Clear Queue with 5s Undo toast, Play Next / Add to Queue, and background drag-and-drop folder scanning.
+- **Synced Lyrics & Equalizer:** Standard and enhanced `.lrc` / embedded lyrics with active-line scroll and emphasis, 10-band EQ with presets, playback speed (`0.5x`–`2.0x`), and Windows SMTC media-key integration.
+
+## Screenshots
+
+_Screenshots placeholder — add screenshots of the main player, queue open, lyrics open, and volume popover here._
+
+## Supported Windows Versions & Formats
+
+- **OS:** Windows 10 (version 2004 / build 19041 or later) and Windows 11
+- **Formats:** MP3 (`.mp3`), WAV (`.wav`), FLAC (`.flac`), Ogg Vorbis (`.ogg`), Opus (`.opus`), AAC (`.aac`), M4A / ALAC (`.m4a`), WMA (`.wma`)
+
 ## Getting Started
- 
+
 ### Prerequisites
- 
+
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-- Visual Studio 2022 (with .NET desktop development workload)
- 
-### Build Instructions
- 
+
+### Build & Run
+
 ```powershell
-# Clone and navigate to repository
-git clone https://github.com/DChitale/amberol-windows
-cd amberol-windows
- 
-# Restore packages and build
 dotnet build -c Release
+.\bin\Release\net8.0-windows10.0.19041.0\amberol-win.exe
 ```
- 
-### Running the Application
- 
-```powershell
-bin\Release\net8.0-windows10.0.19041.0\amberol-win.exe
-```
- 
----
- 
-## Architecture
- 
-### Frontend Layer
-- **Window Shell:** MainWindow.xaml - Minimalist control grid and sliding panels.
-- **Code-Behind:** MainWindow.xaml.cs - Window interactions, rendering ticks, and UI animations.
-- **Converters & Helpers:** Base64 to image mapping, adaptive color extractor.
- 
-### Service Layer
-- **Audio Engine:** AudioEngine.cs - NAudio output device wrapper, equalizer pipeline, and waveform rendering.
-- **Local Database:** Database.cs - JSON-backed storage for tracks, settings, and playlists.
-- **Custom Decoders:** OpusWaveStream.cs - Decodes Concentus packet streams to PCM WaveFormat for NAudio.
- 
----
- 
-## Configuration
- 
-User settings, local playlist definitions, and scanned tracks are stored in local JSON databases located at:
-```
+
+### Debug Environment Variables
+
+- `AMBEROL_FPS=1` — Displays a live `CompositionTarget.Rendering` FPS counter in the window title (also enabled automatically in `DEBUG` builds).
+- `AMBEROL_FORCE_WIN10_SHELL=1` — Forces the Windows 10 `AllowsTransparency` shell path on Windows 11 for testing.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Space` | Play / Pause |
+| `Left` / `Right` | Seek -5s / +5s |
+| `Shift + Left` / `Right` | Seek -30s / +30s |
+| `Ctrl + Left` / `Right` | Previous / Next track |
+| `Up` / `Down` | Volume +5% / -5% |
+| `M` | Mute / Unmute |
+| `S` | Toggle Shuffle |
+| `R` | Toggle Repeat |
+| `Q` | Toggle Play Queue |
+| `L` | Toggle Lyrics |
+| `E` | Toggle Equalizer |
+| `Ctrl + O` | Open Folder |
+| `F1` / `?` | Keyboard Shortcuts dialog |
+| `Esc` | Close popover, overlay, or panels |
+
+## Configuration & Cache
+
+User settings, playlists, track cache, cover thumbnails, and cached waveforms are stored in:
+
+```text
 %LocalAppData%\AmberolNet\
   ├── tracks.json
   ├── playlists.json
   ├── settings.json
-  └── covers\ (cached album cover art images)
+  ├── covers\
+  └── waveforms\
 ```
- 
----
- 
+
+## Acknowledgements
+
+- Upstream fork: [DChitale/amberol-windows](https://github.com/DChitale/amberol-windows)
+- Design inspiration: GNOME Amberol (visual style re-created independently; no GPL code or assets copied)
 
 ## License
- 
+
 MIT License - See LICENSE file for details.

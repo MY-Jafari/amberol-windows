@@ -153,6 +153,11 @@ namespace AmberolWpf.Views
 
         protected override void OnClosed(EventArgs e)
         {
+            CompositionTarget.Rendering -= OnCompositionTargetRendering;
+            AudioEngine.Instance.PositionChanged -= AudioEngine_PositionChanged;
+            AudioEngine.Instance.PlaybackFinished -= AudioEngine_PlaybackFinished;
+
+            VolumePopup.IsOpen = false;
             _sessionSaveTimer?.Stop();
             _toastTimer?.Stop();
             _volumeSaveTimer?.Stop();
@@ -160,6 +165,7 @@ namespace AmberolWpf.Views
             _waveformCts?.Cancel();
             _waveformCts?.Dispose();
             _fpsCounter?.Dispose();
+            AudioEngine.Instance.Dispose();
             base.OnClosed(e);
         }
 
@@ -1090,7 +1096,10 @@ namespace AmberolWpf.Views
                 }
                 catch (Exception ex)
                 {
-                    ShowCustomMessageBox(ex.Message, "Playback Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                    System.Diagnostics.Debug.WriteLine($"Playback error for '{track.Path}': {ex.Message}");
+                    UpdatePlayPauseVisual(isPlaying: false);
+                    _smtcService?.SetPlaybackStatus(false);
+                    ShowToast($"Cannot play \"{track.Title}\"");
                 }
             }
             else

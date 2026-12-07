@@ -79,7 +79,7 @@
                 </Grid>
 
                 <!-- Darkening overlay for readable contrast -->
-                <Border Background="#47000000" BorderBrush="Transparent" BorderThickness="0" />
+                <Border Background="#59000000" BorderBrush="Transparent" BorderThickness="0" />
             </Grid>
 
         <!-- ================= MAIN THREE-COLUMN GRID ================= -->
@@ -130,7 +130,7 @@
                     
                     <Grid Grid.Row="0" Margin="4,0,0,6">
                         <TextBlock Text="PLAYLISTS" Style="{StaticResource SectionHeaderTextStyle}" VerticalAlignment="Center"/>
-                        <Button Style="{StaticResource IconButtonStyle}" Width="20" Height="20" HorizontalAlignment="Right" Click="CreatePlaylist_Click" ToolTip="Create Playlist" Margin="0,0,8,0">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="20" Height="20" HorizontalAlignment="Right" Click="CreatePlaylist_Click" ToolTip="Create Playlist" AutomationProperties.Name="Create Playlist" Margin="0,0,8,0">
                             <Path Data="{StaticResource IconPlus}" Fill="#80FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                         </Button>
                     </Grid>
@@ -151,10 +151,10 @@
                                     </Grid.ColumnDefinitions>
                                     <Path Grid.Column="0" Data="{StaticResource IconPlaylist}" Fill="#99FFFFFF" Width="12" Height="12" Stretch="Uniform" Margin="4,0,10,0" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="1" Text="{Binding Name}" Foreground="White" FontSize="13" VerticalAlignment="Center"/>
-                                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="PlayPlaylist_Click" Tag="{Binding}" ToolTip="Play Playlist" VerticalAlignment="Center">
+                                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="PlayPlaylist_Click" Tag="{Binding}" ToolTip="Play Playlist" AutomationProperties.Name="Play Playlist" VerticalAlignment="Center">
                                         <Path Data="{StaticResource IconPlay}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                                     </Button>
-                                    <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="DeletePlaylist_Click" Tag="{Binding}" ToolTip="Delete Playlist" VerticalAlignment="Center" Visibility="{Binding CanDelete, Converter={StaticResource BoolToVisConverter}}" Margin="4,0,0,0">
+                                    <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="DeletePlaylist_Click" Tag="{Binding}" ToolTip="Delete Playlist" AutomationProperties.Name="Delete Playlist" VerticalAlignment="Center" Visibility="{Binding CanDelete, Converter={StaticResource BoolToVisConverter}}" Margin="4,0,0,0">
                                         <Path Data="{StaticResource IconTrash}" Fill="#80FF5555" Width="12" Height="12" Stretch="Uniform"/>
                                     </Button>
                                 </Grid>
@@ -167,7 +167,7 @@
                 <StackPanel Grid.Row="3" Margin="0,4,0,8">
                     <Grid Margin="0,0,0,8">
                         <TextBlock x:Name="PlayQueueHeaderTitle" Text="PLAY QUEUE" Style="{StaticResource SectionHeaderTextStyle}" Margin="4,0,0,0" VerticalAlignment="Center"/>
-                        <Button x:Name="ClearQueueButton" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" HorizontalAlignment="Right" Click="ClearQueueButton_Click" ToolTip="Clear Queue" Margin="0,0,4,0">
+                        <Button x:Name="ClearQueueButton" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" HorizontalAlignment="Right" Click="ClearQueueButton_Click" ToolTip="Clear Queue" AutomationProperties.Name="Clear Queue" Margin="0,0,4,0">
                             <Path Data="{StaticResource IconTrash}" Fill="#80FFFFFF" Width="12" Height="12" Stretch="Uniform"/>
                         </Button>
                     </Grid>
@@ -184,7 +184,7 @@
                                 <TextBox x:Name="QueueSearchBox" Background="Transparent" BorderThickness="0" Foreground="White" CaretBrush="White" FontSize="12" Padding="0,2"
                                          TextChanged="QueueSearchBox_TextChanged" PreviewKeyDown="QueueSearchBox_PreviewKeyDown"/>
                             </Grid>
-                            <Button x:Name="ClearQueueSearchButton" Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="20" Height="20" Visibility="Collapsed" Click="ClearQueueSearchButton_Click" ToolTip="Clear Search">
+                            <Button x:Name="ClearQueueSearchButton" Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="20" Height="20" Visibility="Collapsed" Click="ClearQueueSearchButton_Click" ToolTip="Clear Search" AutomationProperties.Name="Clear Search">
                                 <Path Data="{StaticResource IconRemove}" Fill="#99FFFFFF" Width="9" Height="9" Stretch="Uniform"/>
                             </Button>
                         </Grid>
@@ -243,7 +243,7 @@
                                     <TextBlock Text="{Binding Artist}" Foreground="#99FFFFFF" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <TextBlock Grid.Column="2" Text="{Binding DurationString}" Foreground="#66FFFFFF" FontSize="11" VerticalAlignment="Center" Margin="10,0,10,0"/>
-                                <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="RemoveFromQueue_Click" Tag="{Binding}" ToolTip="Remove from Queue" VerticalAlignment="Center">
+                                <Button Grid.Column="3" Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="RemoveFromQueue_Click" Tag="{Binding}" ToolTip="Remove from Queue" AutomationProperties.Name="Remove from Queue" VerticalAlignment="Center">
                                     <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform"/>
                                 </Button>
                             </Grid>
@@ -297,15 +297,15 @@
                 <!-- Row 0: Custom drag title bar and controls -->
                 <Grid Grid.Row="0" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
                     <!-- Queue Button on Top Left -->
-                    <Button x:Name="QueueToggleButton" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" HorizontalAlignment="Left" Click="QueueToggleButton_Click" ToolTip="Show Play Queue">
+                    <Button x:Name="QueueToggleButton" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" HorizontalAlignment="Left" Click="QueueToggleButton_Click" ToolTip="Show Play Queue" AutomationProperties.Name="Toggle Play Queue">
                         <Path Data="{StaticResource IconHamburger}" Stroke="#B3FFFFFF" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform"/>
                     </Button>
                     
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="MinimizeButton_Click">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="MinimizeButton_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize Window">
                             <Path Data="{StaticResource IconMinimize}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform"/>
                         </Button>
-                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Margin="8,0,0,0" Click="CloseButton_Click">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Margin="8,0,0,0" Click="CloseButton_Click" ToolTip="Close" AutomationProperties.Name="Close Window">
                             <Path Data="{StaticResource IconClose}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform"/>
                         </Button>
                     </StackPanel>
@@ -389,10 +389,10 @@
 
                     <!-- Action buttons: Star (Favorite) and Option dot -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="FavoriteButton_Click" ToolTip="Favorite">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="FavoriteButton_Click" ToolTip="Favorite" AutomationProperties.Name="Toggle Favorite">
                             <Path x:Name="FavoriteStarPath" Data="{StaticResource IconStarOutline}" Fill="Transparent" Stroke="White" StrokeThickness="1.5" Width="18" Height="18" Stretch="Uniform"/>
                         </Button>
-                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="4,0,0,0" Click="OptionsButton_Click" ToolTip="More Options">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="4,0,0,0" Click="OptionsButton_Click" ToolTip="More Options" AutomationProperties.Name="More Options">
                             <Path Data="{StaticResource IconMoreOptions}" Fill="White" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
                         </Button>
                     </StackPanel>
@@ -437,18 +437,18 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Shuffle on the far left -->
-                    <Button x:Name="ShuffleButton" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="ShuffleButton_Click" ToolTip="Shuffle Off" VerticalAlignment="Center">
+                    <Button x:Name="ShuffleButton" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="ShuffleButton_Click" ToolTip="Shuffle Off" AutomationProperties.Name="Toggle Shuffle" VerticalAlignment="Center">
                         <Path Data="{StaticResource IconShuffle}" Fill="#66FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
 
                     <!-- Main controls in the center -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <!-- Previous -->
-                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="PreviousButton_Click" ToolTip="Previous Track" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="PreviousButton_Click" ToolTip="Previous Track" AutomationProperties.Name="Previous Track" VerticalAlignment="Center">
                             <Path Data="{StaticResource IconPrevious}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
                         </Button>
                         <!-- Play/Pause -->
-                        <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Margin="16,0,16,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" VerticalAlignment="Center">
+                        <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Margin="16,0,16,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" AutomationProperties.Name="Play or Pause" VerticalAlignment="Center">
                             <Grid Width="24" Height="24">
                                 <Path x:Name="PlayIconPath" Data="{StaticResource IconPlay}" Fill="White" Width="22" Height="22" Stretch="Uniform" Margin="3,0,0,0" Opacity="1" RenderTransformOrigin="0.5,0.5">
                                     <Path.RenderTransform>
@@ -463,24 +463,24 @@
                             </Grid>
                         </Button>
                         <!-- Next -->
-                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="NextButton_Click" ToolTip="Next Track" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="NextButton_Click" ToolTip="Next Track" AutomationProperties.Name="Next Track" VerticalAlignment="Center">
                             <Path Data="{StaticResource IconNext}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
                         </Button>
                     </StackPanel>
 
                     <!-- Repeat on the far right -->
-                    <Button x:Name="RepeatButton" Grid.Column="4" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="RepeatButton_Click" ToolTip="Repeat Off" VerticalAlignment="Center">
+                    <Button x:Name="RepeatButton" Grid.Column="4" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="RepeatButton_Click" ToolTip="Repeat Off" AutomationProperties.Name="Toggle Repeat" VerticalAlignment="Center">
                         <Path Data="{StaticResource IconRepeat}" Fill="#66FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
                 </Grid>
 
                 <!-- Row 6: Bottom Toolbar (Equalizer on Left, Volume Center, Lyrics Toggle on Right) -->
                 <Grid x:Name="BottomToolbarPanel" Grid.Row="6" Margin="0,20,0,0" VerticalAlignment="Bottom">
-                    <Button x:Name="EqualizerButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Left" Click="EqualizerButton_Click" ToolTip="Equalizer">
+                    <Button x:Name="EqualizerButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Left" Click="EqualizerButton_Click" ToolTip="Equalizer" AutomationProperties.Name="Equalizer">
                         <Path Data="{StaticResource IconEqualizer}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
 
-                    <Button x:Name="VolumeButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Center" Click="VolumeButton_Click" MouseWheel="VolumeButton_MouseWheel" ToolTip="Volume">
+                    <Button x:Name="VolumeButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Center" Click="VolumeButton_Click" MouseWheel="VolumeButton_MouseWheel" ToolTip="Volume" AutomationProperties.Name="Volume">
                         <Path x:Name="VolumeIconPath" Data="{StaticResource IconVolumeHigh}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
 
@@ -508,7 +508,7 @@
                                     Padding="10,8"
                                     MouseWheel="VolumeButton_MouseWheel">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="VolumeMuteButton" Style="{StaticResource IconButtonStyle}" Width="30" Height="30" Click="VolumeMuteButton_Click" ToolTip="Mute (M)">
+                                    <Button x:Name="VolumeMuteButton" Style="{StaticResource IconButtonStyle}" Width="30" Height="30" Click="VolumeMuteButton_Click" ToolTip="Mute (M)" AutomationProperties.Name="Toggle Mute">
                                         <Path x:Name="VolumePopupIconPath" Data="{StaticResource IconVolumeHigh}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
                                     </Button>
                                     <Slider x:Name="VolumeSlider"
@@ -532,7 +532,7 @@
                         </Grid>
                     </Popup>
 
-                    <Button x:Name="LyricsToggleButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Right" Click="LyricsToggleButton_Click" ToolTip="Toggle Lyrics">
+                    <Button x:Name="LyricsToggleButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Right" Click="LyricsToggleButton_Click" ToolTip="Toggle Lyrics" AutomationProperties.Name="Toggle Lyrics">
                         <Path Data="{StaticResource IconLyrics}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
                 </Grid>
@@ -673,23 +673,23 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
-                    <Button Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="CloseLyrics_Click" ToolTip="Close Lyrics">
+                    <Button Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="CloseLyrics_Click" ToolTip="Close Lyrics" AutomationProperties.Name="Close Lyrics">
                         <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="14" Height="14" Stretch="Uniform"/>
                     </Button>
 
                     <Border Grid.Column="1" HorizontalAlignment="Center" Background="#26FFFFFF" CornerRadius="999" Padding="12,4" BorderBrush="#1CFFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedDecrease_Click" ToolTip="Slow Down">
+                            <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedDecrease_Click" ToolTip="Slow Down" AutomationProperties.Name="Decrease Playback Speed">
                                 <Path Data="{StaticResource IconMinus}" Fill="White" Width="10" Height="10" Stretch="Uniform"/>
                             </Button>
                             <TextBlock x:Name="SpeedText" Text="Speed 1.00x" Foreground="White" FontSize="11" FontWeight="Bold" Margin="12,0" VerticalAlignment="Center" Width="82" TextAlignment="Center"/>
-                            <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedIncrease_Click" ToolTip="Speed Up">
+                            <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedIncrease_Click" ToolTip="Speed Up" AutomationProperties.Name="Increase Playback Speed">
                                 <Path Data="{StaticResource IconPlus}" Fill="White" Width="10" Height="10" Stretch="Uniform"/>
                             </Button>
                         </StackPanel>
                     </Border>
 
-                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="LoadLrcManually_Click" ToolTip="Load LRC Lyrics File">
+                    <Button Grid.Column="2" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="LoadLrcManually_Click" ToolTip="Load LRC Lyrics File" AutomationProperties.Name="Load Lyrics File">
                         <Path Data="{StaticResource IconPencil}" Fill="#B3FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
                     </Button>
                 </Grid>
