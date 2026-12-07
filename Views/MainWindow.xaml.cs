@@ -47,10 +47,12 @@ namespace AmberolWpf.Views
         private Brush _inactiveBrush;
 
         private SmtcService? _smtcService;
+        private FpsCounter? _fpsCounter;
 
         public MainWindow()
         {
             InitializeComponent();
+            _fpsCounter = new FpsCounter(this);
             
             // Set Window Icon
             try
@@ -69,6 +71,12 @@ namespace AmberolWpf.Views
             // Load saved settings & library session
             RestoreSession();
             InitializePlaylists();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _fpsCounter?.Dispose();
+            base.OnClosed(e);
         }
 
         private void Window_SourceInitialized(object sender, EventArgs e)

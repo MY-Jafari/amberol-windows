@@ -640,7 +640,7 @@
                     <!-- Welcome Screen (scans folder) -->
                     <StackPanel x:Name="WelcomePanel" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Border Width="110" Height="110" CornerRadius="0" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,24">
-                            <Image Source="file:///d:/Projects/amberol-windows/icon.png" Stretch="UniformToFill"/>
+                            <Image Source="pack://application:,,,/icon.png" Stretch="UniformToFill"/>
                         </Border>
                         <TextBlock Text="Amberol" Foreground="White" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,24,0,0"/>
                         <TextBlock Text="Select a folder or add songs to listen your music library."    
