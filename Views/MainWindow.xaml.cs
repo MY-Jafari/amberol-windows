@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -26,8 +27,9 @@ namespace AmberolWpf.Views
         private List<Track> _browsedQueue = new List<Track>();
         private int _currentTrackIndex = -1;
 
-        // Procedures for waveform heights caching
-        private List<double> _currentWaveformHeights = new List<double>();
+        // Waveform computation cancellation
+        private CancellationTokenSource? _waveformCts;
+        private bool _isScrubbingWaveform;
 
         // Lyrics tracking
         private List<LrcLine> _lyricsLines = new List<LrcLine>();
@@ -43,10 +45,6 @@ namespace AmberolWpf.Views
         // Equalizer gain values (10 bands)
         private Slider[] _eqSliders = new Slider[10];
         private bool _updatingSlidersFromPreset = false;
-
-        // Cached brushes to avoid GC allocations in composition loop
-        private Brush _activeBrush;
-        private Brush _inactiveBrush;
 
         private SmtcService? _smtcService;
         private FpsCounter? _fpsCounter;
@@ -129,6 +127,8 @@ namespace AmberolWpf.Views
 
         protected override void OnClosed(EventArgs e)
         {
+            _waveformCts?.Cancel();
+            _waveformCts?.Dispose();
             _fpsCounter?.Dispose();
             base.OnClosed(e);
         }
@@ -353,7 +353,7 @@ namespace AmberolWpf.Views
                 WelcomePanel.Visibility = Visibility.Collapsed;
                 AlbumArtBorder.Visibility = Visibility.Visible;
                 TrackInfoPanel.Visibility = Visibility.Visible;
-                WaveformCanvas.Visibility = Visibility.Visible;
+                WaveformBar.Visibility = Visibility.Visible;
                 TimeLabelsPanel.Visibility = Visibility.Visible;
                 PlaybackControlsPanel.Visibility = Visibility.Visible;
                 BottomToolbarPanel.Visibility = Visibility.Visible;
@@ -691,7 +691,7 @@ namespace AmberolWpf.Views
                     WelcomePanel.Visibility = Visibility.Collapsed;
                     AlbumArtBorder.Visibility = Visibility.Visible;
                     TrackInfoPanel.Visibility = Visibility.Visible;
-                    WaveformCanvas.Visibility = Visibility.Visible;
+                    WaveformBar.Visibility = Visibility.Visible;
                     TimeLabelsPanel.Visibility = Visibility.Visible;
                     PlaybackControlsPanel.Visibility = Visibility.Visible;
                     BottomToolbarPanel.Visibility = Visibility.Visible;
@@ -842,7 +842,7 @@ namespace AmberolWpf.Views
                     WelcomePanel.Visibility = Visibility.Collapsed;
                     AlbumArtBorder.Visibility = Visibility.Visible;
                     TrackInfoPanel.Visibility = Visibility.Visible;
-                    WaveformCanvas.Visibility = Visibility.Visible;
+                    WaveformBar.Visibility = Visibility.Visible;
                     TimeLabelsPanel.Visibility = Visibility.Visible;
                     PlaybackControlsPanel.Visibility = Visibility.Visible;
                     BottomToolbarPanel.Visibility = Visibility.Visible;
@@ -893,7 +893,7 @@ namespace AmberolWpf.Views
             WelcomePanel.Visibility = Visibility.Collapsed;
             AlbumArtBorder.Visibility = Visibility.Visible;
             TrackInfoPanel.Visibility = Visibility.Visible;
-            WaveformCanvas.Visibility = Visibility.Visible;
+            WaveformBar.Visibility = Visibility.Visible;
             TimeLabelsPanel.Visibility = Visibility.Visible;
             PlaybackControlsPanel.Visibility = Visibility.Visible;
 
@@ -901,8 +901,8 @@ namespace AmberolWpf.Views
             bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
             UpdateFavoriteStarVisual(isFav);
 
-            // Build procedural waveform heights (matching 76 bars)
-            GenerateProceduralWaveform(track.Id, track.Duration);
+            // Compute real waveform peaks in background
+            _ = LoadWaveformAsync(track);
 
             // Update Backdrop colors
             UpdateBackdrop(track);
@@ -1135,117 +1135,77 @@ namespace AmberolWpf.Views
 
         #endregion
 
-        #region Synced Waveform Rendering (60fps composition loop)
+        #region Synced Waveform Rendering (single-pass DrawingContext + background decode)
 
-        private void GenerateProceduralWaveform(int trackId, double duration)
+        private async System.Threading.Tasks.Task LoadWaveformAsync(Track track)
         {
-            int count = 76;
-            int seed = (trackId * 1000 + (int)Math.Floor(duration)) != 0 ? (trackId * 1000 + (int)Math.Floor(duration)) : 42;
-            var rand = new Random(seed);
+            _waveformCts?.Cancel();
+            _waveformCts?.Dispose();
+            _waveformCts = new CancellationTokenSource();
+            var ct = _waveformCts.Token;
 
-            _currentWaveformHeights.Clear();
+            WaveformBar.Peaks = null;
+            WaveformBar.IsLoading = true;
+            WaveformBar.DurationSeconds = track.Duration;
+            WaveformBar.Progress = 0;
 
-            // Create smooth harmonics
-            double h1Freq = 0.05 + rand.NextDouble() * 0.05;
-            double h2Freq = 0.1 + rand.NextDouble() * 0.15;
-            double h3Freq = 0.2 + rand.NextDouble() * 0.3;
+            float[]? peaks = await WaveformService.Instance.GetPeaksAsync(track.Path, ct);
+            if (ct.IsCancellationRequested) return;
 
-            double h1Amp = 0.3 + rand.NextDouble() * 0.2;
-            double h2Amp = 0.15 + rand.NextDouble() * 0.15;
-            double h3Amp = 0.05 + rand.NextDouble() * 0.1;
-
-            double totalAmp = h1Amp + h2Amp + h3Amp;
-
-            for (int i = 0; i < count; i++)
-            {
-                double baseVal = Math.Sin(i * h1Freq) * h1Amp +
-                                 Math.Sin(i * h2Freq) * h2Amp +
-                                 Math.Cos(i * h3Freq) * h3Amp;
-
-                double normalized = (baseVal + totalAmp) / (totalAmp * 2);
-                double noise = rand.NextDouble();
-
-                double heightVal = 0.2 + normalized * 0.55 + noise * 0.2;
-                heightVal = Math.Clamp(heightVal, 0.15, 0.95);
-                _currentWaveformHeights.Add(heightVal);
-            }
-
-            // Pre-create the border elements on the canvas to avoid per-frame allocations
-            WaveformCanvas.Children.Clear();
-            for (int i = 0; i < count; i++)
-            {
-                var border = new Border();
-                WaveformCanvas.Children.Add(border);
-            }
+            WaveformBar.IsLoading = false;
+            WaveformBar.Peaks = peaks;
         }
 
         private void OnCompositionTargetRendering(object sender, EventArgs e)
         {
+            // Read Position ONCE per frame and share across lyrics, waveform, and time labels
+            TimeSpan position = AudioEngine.Instance.Position;
+
             if (AudioEngine.Instance.IsPlaying)
             {
-                SyncLyricsProgress(AudioEngine.Instance.Position);
+                SyncLyricsProgress(position);
             }
 
-            if (WaveformCanvas.Visibility != Visibility.Visible || _currentWaveformHeights.Count == 0) return;
-            if (WaveformCanvas.Children.Count < _currentWaveformHeights.Count) return;
+            if (WaveformBar.Visibility != Visibility.Visible) return;
 
-            // Calculate progress ratio
-            double curSec = AudioEngine.Instance.Position.TotalSeconds;
             double totSec = AudioEngine.Instance.Duration.TotalSeconds;
-            if (totSec <= 0) totSec = 1;
-
-            double progressRatio = Math.Clamp(curSec / totSec, 0.0, 1.0);
-
-            // Layout on canvas
-            double canvasWidth = WaveformCanvas.ActualWidth;
-            double canvasHeight = WaveformCanvas.ActualHeight;
-
-            if (canvasWidth <= 0 || canvasHeight <= 0) return;
-
-            double progressX = progressRatio * canvasWidth;
-            int count = _currentWaveformHeights.Count;
-            double slotWidth = canvasWidth / count;
-            double barWidth = Math.Max(1.5, slotWidth * 0.7);
-            double gap = slotWidth - barWidth;
-
-            // Reuse brushes to avoid allocation
-            if (_activeBrush == null) _activeBrush = new SolidColorBrush(Color.FromArgb(242, 255, 255, 255)); // 95% opacity
-            if (_inactiveBrush == null) _inactiveBrush = new SolidColorBrush(Color.FromArgb(61, 255, 255, 255)); // 24% opacity
-
-            for (int i = 0; i < count; i++)
+            if (totSec > 0)
             {
-                var border = (Border)WaveformCanvas.Children[i];
-                double val = _currentWaveformHeights[i];
-                double barHeight = Math.Max(4, val * canvasHeight * 0.72);
-                double x = i * slotWidth + gap / 2;
-                double y = (canvasHeight - barHeight) / 2;
-
-                border.Width = barWidth;
-                border.Height = barHeight;
-                border.CornerRadius = new CornerRadius(barWidth / 2);
-                
-                // Color active or inactive based on progress
-                bool isActive = (x + barWidth / 2) <= progressX;
-                border.Background = isActive ? _activeBrush : _inactiveBrush;
-
-                Canvas.SetLeft(border, x);
-                Canvas.SetTop(border, y);
+                WaveformBar.DurationSeconds = totSec;
+                if (!_isScrubbingWaveform)
+                {
+                    double curSec = position.TotalSeconds;
+                    WaveformBar.Progress = Math.Clamp(curSec / totSec, 0.0, 1.0);
+                    CurrentTimeText.Text = FormatTime(curSec);
+                    RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, totSec - curSec));
+                }
             }
         }
 
-        private void WaveformCanvas_PointerPressed(object sender, MouseButtonEventArgs e)
+        private void WaveformBar_SeekPreviewChanged(object? sender, double ratio)
         {
-            if (_queue == null || _queue.Count == 0) return;
-            
-            double clickX = e.GetPosition(WaveformCanvas).X;
-            double width = WaveformCanvas.ActualWidth;
-            if (width <= 0) return;
+            double totSec = AudioEngine.Instance.Duration.TotalSeconds;
+            if (totSec <= 0) return;
 
-            double ratio = Math.Clamp(clickX / width, 0.0, 1.0);
-            double targetSeconds = ratio * AudioEngine.Instance.Duration.TotalSeconds;
-            
-            AudioEngine.Instance.Position = TimeSpan.FromSeconds(targetSeconds);
+            _isScrubbingWaveform = true;
+            double targetSeconds = Math.Clamp(ratio, 0.0, 1.0) * totSec;
             CurrentTimeText.Text = FormatTime(targetSeconds);
+            RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, totSec - targetSeconds));
+        }
+
+        private void WaveformBar_SeekRequested(object? sender, double ratio)
+        {
+            _isScrubbingWaveform = false;
+            if (_queue == null || _queue.Count == 0) return;
+
+            double totSec = AudioEngine.Instance.Duration.TotalSeconds;
+            if (totSec <= 0) return;
+
+            double targetSeconds = Math.Clamp(ratio, 0.0, 1.0) * totSec;
+            AudioEngine.Instance.Position = TimeSpan.FromSeconds(targetSeconds);
+            WaveformBar.Progress = Math.Clamp(ratio, 0.0, 1.0);
+            CurrentTimeText.Text = FormatTime(targetSeconds);
+            RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, totSec - targetSeconds));
         }
 
         #endregion
@@ -2120,7 +2080,7 @@ namespace AmberolWpf.Views
                         WelcomePanel.Visibility = Visibility.Collapsed;
                         AlbumArtBorder.Visibility = Visibility.Visible;
                         TrackInfoPanel.Visibility = Visibility.Visible;
-                        WaveformCanvas.Visibility = Visibility.Visible;
+                        WaveformBar.Visibility = Visibility.Visible;
                         TimeLabelsPanel.Visibility = Visibility.Visible;
                         PlaybackControlsPanel.Visibility = Visibility.Visible;
                         BottomToolbarPanel.Visibility = Visibility.Visible;
@@ -2166,7 +2126,7 @@ namespace AmberolWpf.Views
                 Database.Instance.SetSetting("last_scanned_folder", "");
                 Database.Instance.SetSetting("last_track_id", "");
 
-                // Delete local thumbnail files
+                // Delete local thumbnail and waveform cache files
                 try
                 {
                     string coverCacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmberolNet", "covers");
@@ -2178,6 +2138,7 @@ namespace AmberolWpf.Views
                             try { File.Delete(file); } catch { }
                         }
                     }
+                    WaveformService.Instance.ClearCache();
                 }
                 catch { }
 
@@ -2195,7 +2156,7 @@ namespace AmberolWpf.Views
             WelcomePanel.Visibility = Visibility.Visible;
             AlbumArtBorder.Visibility = Visibility.Collapsed;
             TrackInfoPanel.Visibility = Visibility.Collapsed;
-            WaveformCanvas.Visibility = Visibility.Collapsed;
+            WaveformBar.Visibility = Visibility.Collapsed;
             TimeLabelsPanel.Visibility = Visibility.Collapsed;
             PlaybackControlsPanel.Visibility = Visibility.Collapsed;
 
@@ -2475,7 +2436,7 @@ namespace AmberolWpf.Views
                             WelcomePanel.Visibility = Visibility.Visible;
                             AlbumArtBorder.Visibility = Visibility.Collapsed;
                             TrackInfoPanel.Visibility = Visibility.Collapsed;
-                            WaveformCanvas.Visibility = Visibility.Collapsed;
+                            WaveformBar.Visibility = Visibility.Collapsed;
                             TimeLabelsPanel.Visibility = Visibility.Collapsed;
                             PlaybackControlsPanel.Visibility = Visibility.Collapsed;
                         }
