@@ -2,8 +2,16 @@ name: Build and Release
 
 on:
   push:
+    branches:
+      - v2
+      - main
+      - 'phase-*'
     tags:
       - 'v*'
+  pull_request:
+    branches:
+      - v2
+      - main
   workflow_dispatch:
     inputs:
       tag_name:
