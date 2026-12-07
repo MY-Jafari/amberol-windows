@@ -7,9 +7,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using AmberolWpf.Models;
 using AmberolWpf.Services;
@@ -49,9 +51,55 @@ namespace AmberolWpf.Views
         private SmtcService? _smtcService;
         private FpsCounter? _fpsCounter;
 
+        private const double ColumnWidth = 400.0;
+        private const double DefaultContentHeight = 640.0;
+        private const double MinContentHeight = 560.0;
+        private const double Win10ShadowMargin = 16.0;
+
+        private readonly bool _useWin11Shell;
+        private readonly double _shellPad;
+        private int _panelAnimGeneration = 0;
+
         public MainWindow()
         {
+            _useWin11Shell = WindowShellHelper.IsWindows11OrGreater();
+            _shellPad = _useWin11Shell ? 0.0 : Win10ShadowMargin;
+
+            this.WindowStyle = WindowStyle.None;
+            this.AllowsTransparency = !_useWin11Shell;
+            this.Background = _useWin11Shell
+                ? new SolidColorBrush(Color.FromRgb(0x12, 0x13, 0x1A))
+                : Brushes.Transparent;
+            this.ResizeMode = ResizeMode.CanResize;
+            this.MinHeight = MinContentHeight + _shellPad * 2;
+            this.Height = DefaultContentHeight + _shellPad * 2;
+            double initialWidth = ColumnWidth + _shellPad * 2;
+            this.Width = initialWidth;
+            this.MinWidth = initialWidth;
+            this.MaxWidth = initialWidth;
+
+            WindowChrome.SetWindowChrome(this, new WindowChrome
+            {
+                CaptionHeight = 0,
+                ResizeBorderThickness = new Thickness(0, 6, 0, 6),
+                GlassFrameThickness = _useWin11Shell ? new Thickness(1) : new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false
+            });
+
             InitializeComponent();
+
+            if (_useWin11Shell)
+            {
+                ShellMarginGrid.Margin = new Thickness(0);
+                Win10ShadowBorder.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ShellMarginGrid.Margin = new Thickness(_shellPad);
+                Win10ShadowBorder.Visibility = Visibility.Visible;
+            }
+
             _fpsCounter = new FpsCounter(this);
             
             // Set Window Icon
@@ -73,22 +121,78 @@ namespace AmberolWpf.Views
             InitializePlaylists();
         }
 
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            SaveWindowPlacement();
+            base.OnClosing(e);
+        }
+
         protected override void OnClosed(EventArgs e)
         {
             _fpsCounter?.Dispose();
             base.OnClosed(e);
         }
 
-        private void Window_SourceInitialized(object sender, EventArgs e)
+        private void SaveWindowPlacement()
         {
-            // Center the player column on the screen
             try
             {
-                double screenWidth = SystemParameters.PrimaryScreenWidth;
-                double screenHeight = SystemParameters.PrimaryScreenHeight;
-                
-                this.Left = (screenWidth - 380) / 2 - 380;
-                this.Top = (screenHeight - 520) / 2;
+                var db = Database.Instance;
+                Rect bounds = this.WindowState == WindowState.Normal
+                    ? new Rect(this.Left, this.Top, this.Width, this.Height)
+                    : this.RestoreBounds;
+
+                double contentHeight = Math.Max(MinContentHeight, bounds.Height - _shellPad * 2);
+                db.SetSetting("window_left", bounds.Left.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                db.SetSetting("window_top", bounds.Top.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                db.SetSetting("window_height", contentHeight.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            catch { }
+        }
+
+        private void Window_SourceInitialized(object sender, EventArgs e)
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+
+            if (_useWin11Shell)
+            {
+                WindowShellHelper.EnableWin11RoundedCorners(hwnd);
+            }
+
+            // Restore saved window position and height, or center on primary work area
+            try
+            {
+                var db = Database.Instance;
+                double contentHeight = DefaultContentHeight;
+                if (double.TryParse(db.GetSetting("window_height", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedHeight))
+                {
+                    contentHeight = Math.Max(MinContentHeight, savedHeight);
+                }
+
+                double targetHeight = contentHeight + _shellPad * 2;
+                bool restored = false;
+
+                if (double.TryParse(db.GetSetting("window_left", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedLeft) &&
+                    double.TryParse(db.GetSetting("window_top", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedTop))
+                {
+                    if (WindowShellHelper.IsRectOnAnyMonitor(this, savedLeft, savedTop, this.Width, targetHeight))
+                    {
+                        var wa = WindowShellHelper.GetWorkAreaForWindow(this, savedLeft, savedTop, this.Width, targetHeight);
+                        this.Height = Math.Min(targetHeight, wa.Height);
+                        this.Left = Math.Max(wa.Left, Math.Min(savedLeft, wa.Right - this.Width));
+                        this.Top = Math.Max(wa.Top, Math.Min(savedTop, wa.Bottom - this.Height));
+                        restored = true;
+                    }
+                }
+
+                if (!restored)
+                {
+                    var wa = SystemParameters.WorkArea;
+                    this.Height = Math.Min(targetHeight, wa.Height);
+                    this.Left = wa.Left + (wa.Width - this.Width) / 2.0;
+                    this.Top = wa.Top + (wa.Height - this.Height) / 2.0;
+                }
             }
             catch { }
 
@@ -98,7 +202,6 @@ namespace AmberolWpf.Views
             // Initialize Windows SMTC service
             try
             {
-                var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
                 _smtcService = new SmtcService();
                 _smtcService.Initialize(hwnd);
                 _smtcService.PlayPauseRequested += () => Dispatcher.Invoke(() => PlayPauseButton_Click(null, null));
@@ -109,6 +212,34 @@ namespace AmberolWpf.Views
             {
                 System.Diagnostics.Debug.WriteLine($"Failed to initialize SMTC service: {ex.Message}");
             }
+        }
+
+        private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WindowShellHelper.WM_SYSCOMMAND &&
+                (wParam.ToInt32() & 0xFFF0) == WindowShellHelper.SC_MAXIMIZE)
+            {
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+
+        private void ShellBorder_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (!_useWin11Shell && ShellBorder.ActualWidth > 0 && ShellBorder.ActualHeight > 0)
+            {
+                var clip = new RectangleGeometry(new Rect(0, 0, ShellBorder.ActualWidth, ShellBorder.ActualHeight), 8, 8);
+                clip.Freeze();
+                ShellBorder.Clip = clip;
+            }
+        }
+
+        private void CoverContainer_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            double maxSide = ColumnWidth - 48.0;
+            double side = Math.Max(80.0, Math.Min(maxSide, Math.Min(CoverContainer.ActualWidth, CoverContainer.ActualHeight)));
+            AlbumArtBorder.Width = side;
+            AlbumArtBorder.Height = side;
         }
 
         #region Session Restoration & Initialization
@@ -2032,9 +2163,7 @@ namespace AmberolWpf.Views
             AlbumArtImage.Source = null;
 
             // Collapse sidebars
-            _isQueuePaneOpen = false;
-            _isLyricsPaneOpen = false;
-            UpdateWindowLayout();
+            SetPanelState(false, false);
         }
 
         #endregion
@@ -2043,21 +2172,18 @@ namespace AmberolWpf.Views
 
         private void LyricsToggleButton_Click(object sender, RoutedEventArgs e)
         {
-            _isLyricsPaneOpen = !_isLyricsPaneOpen;
-            UpdateWindowLayout();
+            SetPanelState(_isQueuePaneOpen, !_isLyricsPaneOpen);
         }
 
         private void CloseLyrics_Click(object sender, RoutedEventArgs e)
         {
-            _isLyricsPaneOpen = false;
-            UpdateWindowLayout();
+            SetPanelState(_isQueuePaneOpen, false);
         }
 
         private void QueueToggleButton_Click(object sender, RoutedEventArgs e)
         {
-            _isQueuePaneOpen = !_isQueuePaneOpen;
-            
-            if (_isQueuePaneOpen)
+            bool nextQueueState = !_isQueuePaneOpen;
+            if (nextQueueState)
             {
                 QueueListBox.ItemsSource = null;
                 QueueListBox.ItemsSource = _browsedQueue;
@@ -2068,63 +2194,113 @@ namespace AmberolWpf.Views
                 }
             }
             
-            UpdateWindowLayout();
+            SetPanelState(nextQueueState, _isLyricsPaneOpen);
         }
 
-        private void UpdateWindowLayout()
+        private void SetPanelState(bool queueOpen, bool lyricsOpen)
         {
-            // 1. Calculate Target Backdrop Width and Margin Left
-            double targetBackdropWidth = 380;
-            Thickness targetBackdropMargin;
+            bool wasQueueOpen = _isQueuePaneOpen;
+            bool wasLyricsOpen = _isLyricsPaneOpen;
+            _isQueuePaneOpen = queueOpen;
+            _isLyricsPaneOpen = lyricsOpen;
 
-            if (_isQueuePaneOpen && _isLyricsPaneOpen)
+            int generation = ++_panelAnimGeneration;
+            TimeSpan duration = SystemParameters.ClientAreaAnimation
+                ? TimeSpan.FromMilliseconds(250)
+                : TimeSpan.Zero;
+
+            double targetContentWidth = ColumnWidth + (queueOpen ? ColumnWidth : 0) + (lyricsOpen ? ColumnWidth : 0);
+            double targetWindowWidth = targetContentWidth + _shellPad * 2;
+            Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
+
+            if (queueOpen && !wasQueueOpen)
             {
-                targetBackdropWidth = 1140;
-                targetBackdropMargin = new Thickness(0, 0, 0, 0);
-            }
-            else if (_isQueuePaneOpen)
-            {
-                targetBackdropWidth = 760;
-                targetBackdropMargin = new Thickness(0, 0, 380, 0);
-            }
-            else if (_isLyricsPaneOpen)
-            {
-                targetBackdropWidth = 760;
-                targetBackdropMargin = new Thickness(380, 0, 0, 0);
-            }
-            else
-            {
-                targetBackdropWidth = 380;
-                targetBackdropMargin = new Thickness(380, 0, 380, 0);
+                double desiredLeft = this.Left - ColumnWidth;
+                if (desiredLeft < workArea.Left)
+                {
+                    desiredLeft = workArea.Left;
+                }
+                this.Left = desiredLeft;
+                ColQueue.Width = new GridLength(ColumnWidth);
             }
 
-            // 2. Animate Backdrop Width and Margin
-            var widthAnim = new DoubleAnimation(BackdropBorder.ActualWidth, targetBackdropWidth, TimeSpan.FromMilliseconds(400))
+            if (lyricsOpen && !wasLyricsOpen)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
-            };
-            var marginAnim = new ThicknessAnimation(BackdropBorder.Margin, targetBackdropMargin, TimeSpan.FromMilliseconds(400))
+                ColLyrics.Width = new GridLength(ColumnWidth);
+            }
+
+            if (targetWindowWidth > this.Width)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
-            };
+                this.MaxWidth = targetWindowWidth;
+                this.MinWidth = targetWindowWidth;
+                this.Width = targetWindowWidth;
 
-            BackdropBorder.BeginAnimation(FrameworkElement.WidthProperty, widthAnim);
-            BackdropBorder.BeginAnimation(FrameworkElement.MarginProperty, marginAnim);
+                if (this.Left + this.Width > workArea.Right)
+                {
+                    this.Left = Math.Max(workArea.Left, workArea.Right - this.Width);
+                }
+            }
 
-            // 3. Animate Sliding Transforms (Queue right-to-left, Lyrics left-to-right)
             var queueTransform = (TranslateTransform)QueuePane.RenderTransform;
-            var queueAnim = new DoubleAnimation(queueTransform.X, _isQueuePaneOpen ? 0 : 380, TimeSpan.FromMilliseconds(400))
+            if (queueOpen != wasQueueOpen || duration == TimeSpan.Zero)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
-            };
-            queueTransform.BeginAnimation(TranslateTransform.XProperty, queueAnim);
+                double queueTargetX = queueOpen ? 0 : ColumnWidth;
+                var queueAnim = new DoubleAnimation(queueTransform.X, queueTargetX, duration)
+                {
+                    EasingFunction = new CubicEase { EasingMode = queueOpen ? EasingMode.EaseOut : EasingMode.EaseIn }
+                };
+
+                if (!queueOpen && wasQueueOpen)
+                {
+                    queueAnim.Completed += (s, e) =>
+                    {
+                        if (_isQueuePaneOpen) return;
+                        ColQueue.Width = new GridLength(0);
+                        ShrinkWindowAfterClose(shiftLeftRightBy: ColumnWidth);
+                    };
+                }
+
+                queueTransform.BeginAnimation(TranslateTransform.XProperty, queueAnim);
+            }
 
             var lyricsTransform = (TranslateTransform)LyricsPane.RenderTransform;
-            var lyricsAnim = new DoubleAnimation(lyricsTransform.X, _isLyricsPaneOpen ? 0 : -380, TimeSpan.FromMilliseconds(400))
+            if (lyricsOpen != wasLyricsOpen || duration == TimeSpan.Zero)
             {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut }
-            };
-            lyricsTransform.BeginAnimation(TranslateTransform.XProperty, lyricsAnim);
+                double lyricsTargetX = lyricsOpen ? 0 : -ColumnWidth;
+                var lyricsAnim = new DoubleAnimation(lyricsTransform.X, lyricsTargetX, duration)
+                {
+                    EasingFunction = new CubicEase { EasingMode = lyricsOpen ? EasingMode.EaseOut : EasingMode.EaseIn }
+                };
+
+                if (!lyricsOpen && wasLyricsOpen)
+                {
+                    lyricsAnim.Completed += (s, e) =>
+                    {
+                        if (_isLyricsPaneOpen) return;
+                        ColLyrics.Width = new GridLength(0);
+                        ShrinkWindowAfterClose(shiftLeftRightBy: 0);
+                    };
+                }
+
+                lyricsTransform.BeginAnimation(TranslateTransform.XProperty, lyricsAnim);
+            }
+        }
+
+        private void ShrinkWindowAfterClose(double shiftLeftRightBy)
+        {
+            double targetContentWidth = ColumnWidth + (_isQueuePaneOpen ? ColumnWidth : 0) + (_isLyricsPaneOpen ? ColumnWidth : 0);
+            double targetWindowWidth = targetContentWidth + _shellPad * 2;
+
+            if (shiftLeftRightBy > 0)
+            {
+                Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
+                double newLeft = Math.Min(this.Left + shiftLeftRightBy, workArea.Right - targetWindowWidth);
+                this.Left = Math.Max(workArea.Left, newLeft);
+            }
+
+            this.MinWidth = targetWindowWidth;
+            this.MaxWidth = targetWindowWidth;
+            this.Width = targetWindowWidth;
         }
 
         private void SpeedDecrease_Click(object sender, RoutedEventArgs e)

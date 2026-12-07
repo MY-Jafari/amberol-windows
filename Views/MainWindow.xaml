@@ -2,14 +2,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:helpers="clr-namespace:AmberolWpf.Helpers"
-        Title="Amberol" 
-        Height="520" 
-        Width="1140"
-        WindowStyle="None" 
-        AllowsTransparency="True" 
-        Background="Transparent"
-        ResizeMode="NoResize"
+        Title="Amberol"
+        WindowStyle="None"
         WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         SourceInitialized="Window_SourceInitialized"
         AllowDrop="True"
         DragOver="Window_DragOver"
@@ -387,16 +384,28 @@
         </Style>
     </Window.Resources>
 
-    <Grid Background="{x:Null}">
-        <!-- Dynamic Backdrop Container (Animate Margin left and Width dynamically in code-behind) -->
-        <Border x:Name="BackdropBorder" Width="380" Height="520" Margin="380,0,380,0" HorizontalAlignment="Left" CornerRadius="0" ClipToBounds="True" BorderBrush="#26FFFFFF" BorderThickness="1.5" Background="#FF12131A">
+    <Grid x:Name="ShellMarginGrid" Background="{x:Null}">
+        <!-- Windows 10 soft shadow host (hidden on Windows 11 where DWM provides native shadow) -->
+        <Border x:Name="Win10ShadowBorder" CornerRadius="8" Background="#FF12131A" IsHitTestVisible="False" Visibility="Collapsed">
+            <Border.CacheMode>
+                <BitmapCache/>
+            </Border.CacheMode>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="20" Color="Black" Opacity="0.55" ShadowDepth="4" Direction="270"/>
+            </Border.Effect>
+        </Border>
+
+        <!-- Full-window rounded shell container -->
+        <Border x:Name="ShellBorder" CornerRadius="8" ClipToBounds="True" BorderBrush="#26FFFFFF" BorderThickness="1" Background="#FF12131A" SizeChanged="ShellBorder_SizeChanged">
             <Grid>
-                <!-- Blurred album cover art (Layer 1) -->
-                <Image x:Name="BlurredBgImage" Stretch="UniformToFill" Opacity="0.25">
-                    <Image.Effect>
-                        <BlurEffect Radius="48" KernelType="Gaussian"/>
-                    </Image.Effect>
-                </Image>
+                <!-- Dynamic Backdrop Layer (fills the entire shell) -->
+                <Grid x:Name="BackdropGrid">
+                    <!-- Blurred album cover art (Layer 1) -->
+                    <Image x:Name="BlurredBgImage" Stretch="UniformToFill" Opacity="0.25">
+                        <Image.Effect>
+                            <BlurEffect Radius="48" KernelType="Gaussian"/>
+                        </Image.Effect>
+                    </Image>
 
                 <!-- Dynamic Gradients (Layers 2, 3, 4) -->
                 <Grid x:Name="GradientBgGrid" Opacity="0.45">
@@ -435,21 +444,20 @@
                 <!-- Frosted Glass Overlay (Layer 5) -->
                 <Border Background="#3D000000" BorderBrush="Transparent" BorderThickness="0" />
             </Grid>
-        </Border>
 
         <!-- ================= MAIN THREE-COLUMN GRID ================= -->
         <Grid Background="{x:Null}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380"/> <!-- Column 0: Queue Overlay -->
-                <ColumnDefinition Width="380"/> <!-- Column 1: Main Player -->
-                <ColumnDefinition Width="380"/> <!-- Column 2: Lyrics Overlay -->
+                <ColumnDefinition x:Name="ColQueue" Width="0"/>     <!-- Column 0: Queue Overlay -->
+                <ColumnDefinition x:Name="ColPlayer" Width="400"/>  <!-- Column 1: Main Player -->
+                <ColumnDefinition x:Name="ColLyrics" Width="0"/>    <!-- Column 2: Lyrics Overlay -->
             </Grid.ColumnDefinitions>
 
             <!-- ================= LEFT COLUMN: PLAY QUEUE ================= -->
             <Grid Grid.Column="0" ClipToBounds="True">
                 <Grid x:Name="QueuePane" Margin="24,12,0,24">
                     <Grid.RenderTransform>
-                        <TranslateTransform X="380"/>
+                        <TranslateTransform X="400"/>
                     </Grid.RenderTransform>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
@@ -491,7 +499,7 @@
                              VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="0,2" Height="32" Width="332">
+                                <Grid Margin="0,2" Height="32">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
@@ -514,6 +522,7 @@
                                 <Setter Property="Background" Value="Transparent"/>
                                 <Setter Property="BorderThickness" Value="0"/>
                                 <Setter Property="Padding" Value="8,2"/>
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
@@ -546,7 +555,7 @@
                          VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <Grid Margin="0,4" Width="332">
+                            <Grid Margin="0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
@@ -573,6 +582,7 @@
                             <Setter Property="BorderThickness" Value="0"/>
                             <Setter Property="Padding" Value="8,6"/>
                             <Setter Property="Margin" Value="0,2"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                             <Setter Property="Template">
                                 <Setter.Value>
                                     <ControlTemplate TargetType="ListBoxItem">
@@ -636,7 +646,7 @@
                 </Grid>
 
                 <!-- Row 1: Album Art or Welcome Screen container -->
-                <Grid Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Grid x:Name="CoverContainer" Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" SizeChanged="CoverContainer_SizeChanged">
                     <!-- Welcome Screen (scans folder) -->
                     <StackPanel x:Name="WelcomePanel" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Border Width="110" Height="110" CornerRadius="0" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,24">
@@ -649,7 +659,7 @@
                     </StackPanel>
 
                     <!-- Now Playing Cover Art -->
-                    <Border x:Name="AlbumArtBorder" Width="180" Height="180" CornerRadius="0" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#33FFFFFF" BorderThickness="1" SnapsToDevicePixels="True">
+                    <Border x:Name="AlbumArtBorder" Width="240" Height="240" CornerRadius="0" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#33FFFFFF" BorderThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Grid>
                             <!-- Default cover placeholder -->
                             <Border Background="#1AFFFFFF">
@@ -813,7 +823,7 @@
             <Grid Grid.Column="2" ClipToBounds="True">
                 <Grid x:Name="LyricsPane" Margin="0,12,24,24">
                     <Grid.RenderTransform>
-                        <TranslateTransform X="-380"/>
+                        <TranslateTransform X="-400"/>
                     </Grid.RenderTransform>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
@@ -860,5 +870,7 @@
             </Grid>
         </Grid>
     </Grid>
-</Grid>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>
