@@ -515,7 +515,6 @@
                                             Style="{StaticResource DarkHorizontalSliderStyle}"
                                             Width="140"
                                             Margin="8,0"
-                                            Value="1.0"
                                             SmallChange="0.05"
                                             LargeChange="0.1"
                                             ValueChanged="VolumeSlider_ValueChanged"/>

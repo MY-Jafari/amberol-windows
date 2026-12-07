@@ -3316,7 +3316,7 @@ namespace AmberolWpf.Views
 
         private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (_isUpdatingVolumeUi) return;
+            if (!IsInitialized || _isUpdatingVolumeUi) return;
 
             float pos = (float)Math.Clamp(e.NewValue, 0.0, 1.0);
             if (pos > 0f && AudioEngine.Instance.Muted)
@@ -3353,6 +3353,11 @@ namespace AmberolWpf.Views
 
         private void SyncVolumeUi()
         {
+            if (VolumeSlider == null || VolumePercentText == null || VolumeIconPath == null || VolumePopupIconPath == null || VolumeHudIconPath == null || VolumeHudText == null)
+            {
+                return;
+            }
+
             _isUpdatingVolumeUi = true;
             try
             {
