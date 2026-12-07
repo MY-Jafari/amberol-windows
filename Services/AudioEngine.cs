@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using System.Timers;
 using NAudio.Wave;
 using NAudio.Dsp;
@@ -8,17 +9,22 @@ namespace AmberolWpf.Services
 {
     public class AudioEngine : IDisposable
     {
-        private WaveOutEvent _waveOut;
-        private AudioFileReaderWrapper _audioReader;
-        private SpeedControlSampleProvider _speedProvider;
-        private EqualizerSampleProvider _eqProvider;
+        public const double VolumeExponent = 2.0;
 
-        private float _volume = 1.0f;
+        private WaveOutEvent? _waveOut;
+        private AudioFileReaderWrapper? _audioReader;
+        private SpeedControlSampleProvider? _speedProvider;
+        private EqualizerSampleProvider? _eqProvider;
+        private VolumeAndLimiterSampleProvider? _volumeProvider;
+
+        private float _volume = 1.0f; // Perceptual slider position 0..1
+        private bool _muted = false;
         private double _speed = 1.0;
         private bool _eqEnabled = false;
         private float[] _eqGains = new float[10];
 
         private bool _isChangingTrack = false;
+        private int _pauseGeneration = 0;
         private System.Timers.Timer _positionTimer;
 
         // Tracks exact playback position from hardware output bytes
@@ -37,7 +43,7 @@ namespace AmberolWpf.Services
             _positionTimer.Elapsed += OnPositionTimerElapsed;
         }
 
-        public bool IsPlaying => _waveOut?.PlaybackState == PlaybackState.Playing;
+        public bool IsPlaying => _waveOut?.PlaybackState == PlaybackState.Playing && _pauseGeneration == 0;
 
         public TimeSpan Position
         {
@@ -83,10 +89,27 @@ namespace AmberolWpf.Services
             set
             {
                 _volume = Math.Clamp(value, 0f, 1f);
-                if (_audioReader != null)
-                {
-                    _audioReader.Volume = _volume;
-                }
+                UpdateVolumeProviderTarget();
+            }
+        }
+
+        public bool Muted
+        {
+            get => _muted;
+            set
+            {
+                _muted = value;
+                UpdateVolumeProviderTarget();
+            }
+        }
+
+        public float EffectiveLinearGain => _muted ? 0f : MathF.Pow(_volume, (float)VolumeExponent);
+
+        private void UpdateVolumeProviderTarget()
+        {
+            if (_volumeProvider != null)
+            {
+                _volumeProvider.SetTargetUserGain(EffectiveLinearGain);
             }
         }
 
@@ -143,13 +166,14 @@ namespace AmberolWpf.Services
             }
 
             _isChangingTrack = true;
-            Stop();
+            _pauseGeneration++;
+            FadeOutAndDisposeCurrent();
 
             try
             {
                 _audioReader = new AudioFileReaderWrapper(filePath)
                 {
-                    Volume = _volume
+                    Volume = 1.0f
                 };
 
                 // Speed provider wraps AudioFileReader
@@ -170,8 +194,12 @@ namespace AmberolWpf.Services
                     _eqProvider.SetGain(i, _eqGains[i]);
                 }
 
+                // Soft limiter + 30ms smoothed volume + 80ms anti-pop fade-in
+                _volumeProvider = new VolumeAndLimiterSampleProvider(_eqProvider, EffectiveLinearGain);
+                _volumeProvider.BeginFadeIn(80);
+
                 _waveOut = new WaveOutEvent();
-                _waveOut.Init(_eqProvider);
+                _waveOut.Init(_volumeProvider);
                 _waveOut.PlaybackStopped += OnPlaybackStopped;
                 _waveOut.Play();
 
@@ -192,24 +220,81 @@ namespace AmberolWpf.Services
 
         public void Play()
         {
-            if (_waveOut != null && _waveOut.PlaybackState != PlaybackState.Playing)
+            _pauseGeneration++;
+            if (_waveOut != null)
             {
-                _waveOut.Play();
-                _positionTimer.Start();
+                _volumeProvider?.BeginFadeIn(80);
+                if (_waveOut.PlaybackState != PlaybackState.Playing)
+                {
+                    _waveOut.Play();
+                    _positionTimer.Start();
+                }
             }
         }
 
         public void Pause()
         {
-            if (_waveOut != null && _waveOut.PlaybackState == PlaybackState.Playing)
+            if (_waveOut == null || _waveOut.PlaybackState != PlaybackState.Playing) return;
+
+            int gen = ++_pauseGeneration;
+            _positionTimer.Stop();
+            _volumeProvider?.BeginFadeOut(80);
+
+            var targetWaveOut = _waveOut;
+            _ = Task.Run(async () =>
             {
-                _waveOut.Pause();
-                _positionTimer.Stop();
+                await Task.Delay(85);
+                if (gen == _pauseGeneration && _waveOut == targetWaveOut && targetWaveOut.PlaybackState == PlaybackState.Playing)
+                {
+                    try { targetWaveOut.Pause(); } catch { }
+                }
+            });
+        }
+
+        private void FadeOutAndDisposeCurrent()
+        {
+            _positionTimer.Stop();
+
+            var oldWaveOut = _waveOut;
+            var oldReader = _audioReader;
+            var oldVol = _volumeProvider;
+
+            _waveOut = null;
+            _audioReader = null;
+            _speedProvider = null;
+            _eqProvider = null;
+            _volumeProvider = null;
+
+            if (oldWaveOut != null)
+            {
+                oldWaveOut.PlaybackStopped -= OnPlaybackStopped;
+                if (oldWaveOut.PlaybackState == PlaybackState.Playing && oldVol != null)
+                {
+                    oldVol.BeginFadeOut(35);
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(40);
+                        try { oldWaveOut.Stop(); } catch { }
+                        try { oldWaveOut.Dispose(); } catch { }
+                        try { oldReader?.Dispose(); } catch { }
+                    });
+                }
+                else
+                {
+                    try { oldWaveOut.Stop(); } catch { }
+                    try { oldWaveOut.Dispose(); } catch { }
+                    try { oldReader?.Dispose(); } catch { }
+                }
+            }
+            else
+            {
+                oldReader?.Dispose();
             }
         }
 
         public void Stop()
         {
+            _pauseGeneration++;
             _positionTimer.Stop();
 
             if (_waveOut != null)
@@ -228,6 +313,7 @@ namespace AmberolWpf.Services
 
             _speedProvider = null;
             _eqProvider = null;
+            _volumeProvider = null;
         }
 
         private void OnPlaybackStopped(object sender, StoppedEventArgs e)
@@ -458,6 +544,138 @@ namespace AmberolWpf.Services
                 }
 
                 buffer[offset + i] = sample;
+            }
+
+            return samplesRead;
+        }
+    }
+
+    /// <summary>
+    /// Applies a soft-knee output limiter after EQ, 30ms smoothed volume/mute gain,
+    /// and 80ms anti-pop fade-in/fade-out envelopes.
+    /// </summary>
+    public class VolumeAndLimiterSampleProvider : ISampleProvider
+    {
+        private readonly ISampleProvider _source;
+        private readonly int _channels;
+        private readonly int _sampleRate;
+        private readonly object _lock = new object();
+
+        private float _currentUserGain;
+        private float _targetUserGain;
+        private float _userGainStep;
+
+        private float _fadeGain = 1.0f;
+        private float _fadeTarget = 1.0f;
+        private float _fadeStep = 0.0f;
+
+        public VolumeAndLimiterSampleProvider(ISampleProvider source, float initialUserGain)
+        {
+            _source = source;
+            _channels = Math.Max(1, source.WaveFormat.Channels);
+            _sampleRate = Math.Max(8000, source.WaveFormat.SampleRate);
+            _currentUserGain = Math.Clamp(initialUserGain, 0f, 1f);
+            _targetUserGain = _currentUserGain;
+        }
+
+        public WaveFormat WaveFormat => _source.WaveFormat;
+
+        public void SetTargetUserGain(float targetGain)
+        {
+            lock (_lock)
+            {
+                _targetUserGain = Math.Clamp(targetGain, 0f, 1f);
+                int rampFrames = Math.Max(1, (int)(_sampleRate * 0.030)); // 30ms ramp
+                _userGainStep = (_targetUserGain - _currentUserGain) / rampFrames;
+            }
+        }
+
+        public void BeginFadeIn(int durationMs)
+        {
+            lock (_lock)
+            {
+                int frames = Math.Max(1, (_sampleRate * durationMs) / 1000);
+                _fadeGain = 0f;
+                _fadeTarget = 1f;
+                _fadeStep = 1f / frames;
+            }
+        }
+
+        public void BeginFadeOut(int durationMs)
+        {
+            lock (_lock)
+            {
+                int frames = Math.Max(1, (_sampleRate * durationMs) / 1000);
+                _fadeTarget = 0f;
+                _fadeStep = -Math.Max(0.0001f, _fadeGain) / frames;
+            }
+        }
+
+        public static float SoftLimit(float x)
+        {
+            float ax = MathF.Abs(x);
+            if (ax <= 0.85f) return x;
+            float excess = ax - 0.85f;
+            float limited = 0.85f + 0.15f * (excess / (excess + 0.15f));
+            return x >= 0f ? limited : -limited;
+        }
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int samplesRead = _source.Read(buffer, offset, count);
+            if (samplesRead <= 0) return samplesRead;
+
+            float userGain;
+            float targetUserGain;
+            float userStep;
+            float fadeGain;
+            float fadeTarget;
+            float fadeStep;
+
+            lock (_lock)
+            {
+                userGain = _currentUserGain;
+                targetUserGain = _targetUserGain;
+                userStep = _userGainStep;
+                fadeGain = _fadeGain;
+                fadeTarget = _fadeTarget;
+                fadeStep = _fadeStep;
+            }
+
+            int frames = samplesRead / _channels;
+            for (int f = 0; f < frames; f++)
+            {
+                if (userGain != targetUserGain)
+                {
+                    userGain += userStep;
+                    if ((userStep >= 0 && userGain >= targetUserGain) || (userStep < 0 && userGain <= targetUserGain))
+                    {
+                        userGain = targetUserGain;
+                    }
+                }
+
+                if (fadeGain != fadeTarget)
+                {
+                    fadeGain += fadeStep;
+                    if ((fadeStep >= 0 && fadeGain >= fadeTarget) || (fadeStep < 0 && fadeGain <= fadeTarget))
+                    {
+                        fadeGain = fadeTarget;
+                    }
+                }
+
+                float totalGain = userGain * fadeGain;
+                int baseIdx = offset + f * _channels;
+                for (int c = 0; c < _channels; c++)
+                {
+                    float limited = SoftLimit(buffer[baseIdx + c]);
+                    buffer[baseIdx + c] = limited * totalGain;
+                }
+            }
+
+            lock (_lock)
+            {
+                _currentUserGain = userGain;
+                _fadeGain = fadeGain;
             }
 
             return samplesRead;

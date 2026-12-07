@@ -60,6 +60,11 @@ namespace AmberolWpf.Views
         private bool _coverShowingA = false;
         private bool _backdropShowingA = false;
 
+        private DispatcherTimer? _volumeSaveTimer;
+        private DispatcherTimer? _volumeHudTimer;
+        private bool _isUpdatingVolumeUi = false;
+        private bool _isModalDialogOpen = false;
+
         public MainWindow()
         {
             _useWin11Shell = WindowShellHelper.IsWindows11OrGreater();
@@ -123,6 +128,7 @@ namespace AmberolWpf.Views
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
         {
+            FlushVolumeSettings();
             SaveWindowPlacement();
             base.OnClosing(e);
         }
@@ -254,11 +260,14 @@ namespace AmberolWpf.Views
         {
             var db = Database.Instance;
 
-            // Restore volume
-            if (double.TryParse(db.GetSetting("volume", "1.0"), out double vol))
+            // Restore volume and mute state
+            if (double.TryParse(db.GetSetting("volume", "1.0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double vol))
             {
-                AudioEngine.Instance.Volume = (float)vol;
+                AudioEngine.Instance.Volume = (float)Math.Clamp(vol, 0.0, 1.0);
             }
+            bool muted = db.GetSetting("muted", "false") == "true";
+            AudioEngine.Instance.Muted = muted;
+            SyncVolumeUi();
 
             // Restore speed
             if (double.TryParse(db.GetSetting("speed", "1.00"), out double speed))
@@ -1828,6 +1837,11 @@ namespace AmberolWpf.Views
             }
 
             contextMenu.Items.Add(itemAddToPlaylist);
+            contextMenu.Items.Add(new Separator());
+
+            var itemShortcuts = new MenuItem { Header = "Keyboard Shortcuts" };
+            itemShortcuts.Click += (s, ev) => ShowKeyboardShortcutsDialog();
+            contextMenu.Items.Add(itemShortcuts);
 
             // Open context menu near the button
             var button = (Button)sender;
@@ -1949,9 +1963,17 @@ namespace AmberolWpf.Views
             Grid.SetRow(buttonGrid, 2);
             grid.Children.Add(buttonGrid);
 
-            if (dialog.ShowDialog() == true)
+            _isModalDialogOpen = true;
+            try
             {
-                return textBox.Text.Trim();
+                if (dialog.ShowDialog() == true)
+                {
+                    return textBox.Text.Trim();
+                }
+            }
+            finally
+            {
+                _isModalDialogOpen = false;
             }
             return null;
         }
@@ -2037,7 +2059,15 @@ namespace AmberolWpf.Views
             Grid.SetRow(buttonGrid, 2);
             grid.Children.Add(buttonGrid);
 
-            dialog.ShowDialog();
+            _isModalDialogOpen = true;
+            try
+            {
+                dialog.ShowDialog();
+            }
+            finally
+            {
+                _isModalDialogOpen = false;
+            }
             return result;
         }
 
@@ -2617,6 +2647,369 @@ namespace AmberolWpf.Views
             var path = (System.Windows.Shapes.Path)RepeatButton.Content;
             path.Fill = _isRepeat ? (Brush)FindResource("AccentBrush") : Brushes.White;
             Motion.AnimateOpacity(path, _isRepeat ? 1.0 : 0.4, Motion.QuickDuration, Motion.EaseOut);
+        }
+
+        #endregion
+
+        #region Volume Control & Keyboard Shortcuts
+
+        private void VolumeButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (VolumePopup.IsOpen)
+            {
+                ToggleMute();
+            }
+            else
+            {
+                SyncVolumeUi();
+                VolumePopup.IsOpen = true;
+            }
+        }
+
+        private void VolumeMuteButton_Click(object sender, RoutedEventArgs e)
+        {
+            ToggleMute();
+        }
+
+        private void VolumeButton_MouseWheel(object sender, MouseWheelEventArgs e)
+        {
+            double step = e.Delta > 0 ? 0.05 : -0.05;
+            AdjustVolumeBy(step, showHud: true);
+            e.Handled = true;
+        }
+
+        private void VolumeSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_isUpdatingVolumeUi) return;
+
+            float pos = (float)Math.Clamp(e.NewValue, 0.0, 1.0);
+            if (pos > 0f && AudioEngine.Instance.Muted)
+            {
+                AudioEngine.Instance.Muted = false;
+            }
+            AudioEngine.Instance.Volume = pos;
+            SyncVolumeUi();
+            ScheduleVolumeSave();
+        }
+
+        private void ToggleMute()
+        {
+            AudioEngine.Instance.Muted = !AudioEngine.Instance.Muted;
+            SyncVolumeUi();
+            ScheduleVolumeSave();
+        }
+
+        private void AdjustVolumeBy(double delta, bool showHud)
+        {
+            double next = Math.Clamp(AudioEngine.Instance.Volume + delta, 0.0, 1.0);
+            if (delta > 0 && AudioEngine.Instance.Muted)
+            {
+                AudioEngine.Instance.Muted = false;
+            }
+            AudioEngine.Instance.Volume = (float)next;
+            SyncVolumeUi();
+            ScheduleVolumeSave();
+            if (showHud)
+            {
+                ShowVolumeHud();
+            }
+        }
+
+        private void SyncVolumeUi()
+        {
+            _isUpdatingVolumeUi = true;
+            try
+            {
+                double pos = AudioEngine.Instance.Volume;
+                bool muted = AudioEngine.Instance.Muted || pos <= 0.001;
+
+                VolumeSlider.Value = pos;
+                int pct = (int)Math.Round(pos * 100);
+                VolumePercentText.Text = muted ? "0%" : $"{pct}%";
+
+                string iconKey = muted
+                    ? "IconVolumeMuted"
+                    : (pos <= 0.33 ? "IconVolumeLow" : (pos <= 0.66 ? "IconVolumeMedium" : "IconVolumeHigh"));
+
+                if (TryFindResource(iconKey) is Geometry geom)
+                {
+                    VolumeIconPath.Data = geom;
+                    VolumePopupIconPath.Data = geom;
+                    VolumeHudIconPath.Data = geom;
+                }
+                VolumeHudText.Text = muted ? "Muted" : $"{pct}%";
+            }
+            finally
+            {
+                _isUpdatingVolumeUi = false;
+            }
+        }
+
+        private void ScheduleVolumeSave()
+        {
+            if (_volumeSaveTimer == null)
+            {
+                _volumeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+                _volumeSaveTimer.Tick += (s, e) =>
+                {
+                    _volumeSaveTimer.Stop();
+                    FlushVolumeSettings();
+                };
+            }
+            _volumeSaveTimer.Stop();
+            _volumeSaveTimer.Start();
+        }
+
+        private void FlushVolumeSettings()
+        {
+            try
+            {
+                _volumeSaveTimer?.Stop();
+                var db = Database.Instance;
+                db.SetSetting("volume", AudioEngine.Instance.Volume.ToString("F3", System.Globalization.CultureInfo.InvariantCulture));
+                db.SetSetting("muted", AudioEngine.Instance.Muted ? "true" : "false");
+            }
+            catch { }
+        }
+
+        private void ShowVolumeHud()
+        {
+            VolumeHudBorder.Visibility = Visibility.Visible;
+            Motion.AnimateOpacity(VolumeHudBorder, 1.0, Motion.QuickDuration, Motion.EaseOut);
+
+            if (_volumeHudTimer == null)
+            {
+                _volumeHudTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+                _volumeHudTimer.Tick += (s, e) =>
+                {
+                    _volumeHudTimer.Stop();
+                    Motion.AnimateOpacity(VolumeHudBorder, 0.0, Motion.ExitDuration, Motion.EaseIn, () =>
+                    {
+                        if (VolumeHudBorder.Opacity < 0.01)
+                        {
+                            VolumeHudBorder.Visibility = Visibility.Collapsed;
+                        }
+                    });
+                };
+            }
+            _volumeHudTimer.Stop();
+            _volumeHudTimer.Start();
+        }
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (_isModalDialogOpen) return;
+            if (Keyboard.FocusedElement is TextBoxBase || Keyboard.FocusedElement is PasswordBox) return;
+
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            bool inList = QueueListBox.IsKeyboardFocusWithin || PlaylistsListBox.IsKeyboardFocusWithin;
+
+            if (e.Key == Key.Escape)
+            {
+                if (VolumePopup.IsOpen)
+                {
+                    VolumePopup.IsOpen = false;
+                    e.Handled = true;
+                }
+                else if (EqDialogOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseEq_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                }
+                else if (_isQueuePaneOpen || _isLyricsPaneOpen)
+                {
+                    SetPanelState(false, false);
+                    e.Handled = true;
+                }
+                return;
+            }
+
+            if (e.Key == Key.F1 || (e.Key == Key.OemQuestion && shift))
+            {
+                ShowKeyboardShortcutsDialog();
+                e.Handled = true;
+                return;
+            }
+
+            if (ctrl && e.Key == Key.O)
+            {
+                ScanFolder_Click(this, new RoutedEventArgs());
+                e.Handled = true;
+                return;
+            }
+
+            // Do not hijack arrow keys or Space/Enter while a list has keyboard focus
+            if (inList && (e.Key == Key.Up || e.Key == Key.Down || e.Key == Key.Left || e.Key == Key.Right || e.Key == Key.Space || e.Key == Key.Enter))
+            {
+                return;
+            }
+
+            switch (e.Key)
+            {
+                case Key.Space:
+                    PlayPauseButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+                case Key.Left:
+                    if (ctrl) PreviousButton_Click(this, new RoutedEventArgs());
+                    else SeekBySeconds(shift ? -30.0 : -5.0);
+                    e.Handled = true;
+                    break;
+                case Key.Right:
+                    if (ctrl) NextButton_Click(this, new RoutedEventArgs());
+                    else SeekBySeconds(shift ? 30.0 : 5.0);
+                    e.Handled = true;
+                    break;
+                case Key.Up:
+                    AdjustVolumeBy(0.05, showHud: true);
+                    e.Handled = true;
+                    break;
+                case Key.Down:
+                    AdjustVolumeBy(-0.05, showHud: true);
+                    e.Handled = true;
+                    break;
+                case Key.M:
+                    ToggleMute();
+                    ShowVolumeHud();
+                    e.Handled = true;
+                    break;
+                case Key.S:
+                    ShuffleButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+                case Key.R:
+                    RepeatButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+                case Key.L:
+                    LyricsToggleButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+                case Key.Q:
+                    QueueToggleButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+                case Key.E:
+                    if (EqDialogOverlay.Visibility == Visibility.Visible)
+                        CloseEq_Click(this, new RoutedEventArgs());
+                    else
+                        EqualizerButton_Click(this, new RoutedEventArgs());
+                    e.Handled = true;
+                    break;
+            }
+        }
+
+        private void SeekBySeconds(double deltaSeconds)
+        {
+            double duration = AudioEngine.Instance.Duration.TotalSeconds;
+            if (duration <= 0) return;
+
+            double target = Math.Clamp(AudioEngine.Instance.Position.TotalSeconds + deltaSeconds, 0.0, duration);
+            AudioEngine.Instance.Position = TimeSpan.FromSeconds(target);
+            WaveformBar.Progress = target / duration;
+            CurrentTimeText.Text = FormatTime(target);
+            RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, duration - target));
+        }
+
+        private void ShowKeyboardShortcutsDialog()
+        {
+            var dialog = CreateStyledDialogWindow("Keyboard Shortcuts", 420, null, out var grid);
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var titleTxt = new TextBlock
+            {
+                Text = "Keyboard Shortcuts",
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            Grid.SetRow(titleTxt, 0);
+            grid.Children.Add(titleTxt);
+
+            var shortcuts = new (string Keys, string Action)[]
+            {
+                ("Space", "Play / Pause"),
+                ("Left / Right", "Seek -5s / +5s"),
+                ("Shift + Left / Right", "Seek -30s / +30s"),
+                ("Ctrl + Left / Right", "Previous / Next track"),
+                ("Up / Down", "Volume +5% / -5%"),
+                ("M", "Mute / Unmute"),
+                ("S", "Toggle Shuffle"),
+                ("R", "Toggle Repeat"),
+                ("Q", "Toggle Play Queue"),
+                ("L", "Toggle Lyrics"),
+                ("E", "Toggle Equalizer"),
+                ("Ctrl + O", "Open Folder"),
+                ("F1 / ?", "Keyboard Shortcuts"),
+                ("Esc", "Close popover, overlay, or panels")
+            };
+
+            var listPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 18) };
+            foreach (var (keys, action) in shortcuts)
+            {
+                var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var keyBadge = new Border
+                {
+                    Background = (Brush)FindResource("HoverBrush"),
+                    BorderBrush = (Brush)FindResource("SubtleOutlineBrush"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 3, 8, 3),
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                keyBadge.Child = new TextBlock
+                {
+                    Text = keys,
+                    Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold
+                };
+                Grid.SetColumn(keyBadge, 0);
+                row.Children.Add(keyBadge);
+
+                var actionTxt = new TextBlock
+                {
+                    Text = action,
+                    Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                    FontSize = 12.5,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(actionTxt, 1);
+                row.Children.Add(actionTxt);
+
+                listPanel.Children.Add(row);
+            }
+            Grid.SetRow(listPanel, 1);
+            grid.Children.Add(listPanel);
+
+            var btnClose = new Button
+            {
+                Content = "Close",
+                Style = (Style)FindResource("AccentTextButtonStyle"),
+                Height = 36,
+                IsDefault = true,
+                IsCancel = true
+            };
+            btnClose.Click += (s, ev) => dialog.Close();
+            Grid.SetRow(btnClose, 2);
+            grid.Children.Add(btnClose);
+
+            _isModalDialogOpen = true;
+            try
+            {
+                dialog.ShowDialog();
+            }
+            finally
+            {
+                _isModalDialogOpen = false;
+            }
         }
 
         #endregion

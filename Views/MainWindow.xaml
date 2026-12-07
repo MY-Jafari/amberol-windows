@@ -13,7 +13,8 @@
         SourceInitialized="Window_SourceInitialized"
         AllowDrop="True"
         DragOver="Window_DragOver"
-        Drop="Window_Drop">
+        Drop="Window_Drop"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
         <helpers:Base64ToImageConverter x:Key="Base64ToImageConverter"/>
@@ -426,15 +427,89 @@
                     </Button>
                 </Grid>
 
-                <!-- Row 6: Bottom Toolbar (Equalizer on Left, Lyrics Toggle on Right) -->
+                <!-- Row 6: Bottom Toolbar (Equalizer on Left, Volume Center, Lyrics Toggle on Right) -->
                 <Grid x:Name="BottomToolbarPanel" Grid.Row="6" Margin="0,20,0,0" VerticalAlignment="Bottom">
                     <Button x:Name="EqualizerButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Left" Click="EqualizerButton_Click" ToolTip="Equalizer">
                         <Path Data="{StaticResource IconEqualizer}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
+
+                    <Button x:Name="VolumeButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Center" Click="VolumeButton_Click" MouseWheel="VolumeButton_MouseWheel" ToolTip="Volume">
+                        <Path x:Name="VolumeIconPath" Data="{StaticResource IconVolumeHigh}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
+                    </Button>
+
+                    <Popup x:Name="VolumePopup"
+                           PlacementTarget="{Binding ElementName=VolumeButton}"
+                           Placement="Top"
+                           VerticalOffset="-8"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="None"
+                           helpers:Motion.PopupMotion="True">
+                        <Grid Margin="12">
+                            <Border CornerRadius="{StaticResource RadiusPopup}" Background="{StaticResource SurfaceBrush}" IsHitTestVisible="False">
+                                <Border.CacheMode>
+                                    <BitmapCache/>
+                                </Border.CacheMode>
+                                <Border.Effect>
+                                    <DropShadowEffect BlurRadius="18" Color="Black" Opacity="0.5" ShadowDepth="4" Direction="270"/>
+                                </Border.Effect>
+                            </Border>
+                            <Border Background="{StaticResource SurfaceElevatedBrush}"
+                                    BorderBrush="{StaticResource OutlineBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource RadiusPopup}"
+                                    Padding="10,8"
+                                    MouseWheel="VolumeButton_MouseWheel">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="VolumeMuteButton" Style="{StaticResource IconButtonStyle}" Width="30" Height="30" Click="VolumeMuteButton_Click" ToolTip="Mute (M)">
+                                        <Path x:Name="VolumePopupIconPath" Data="{StaticResource IconVolumeHigh}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
+                                    </Button>
+                                    <Slider x:Name="VolumeSlider"
+                                            Style="{StaticResource DarkHorizontalSliderStyle}"
+                                            Width="140"
+                                            Margin="8,0"
+                                            Value="1.0"
+                                            SmallChange="0.05"
+                                            LargeChange="0.1"
+                                            ValueChanged="VolumeSlider_ValueChanged"/>
+                                    <TextBlock x:Name="VolumePercentText"
+                                               Text="100%"
+                                               Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Width="38"
+                                               TextAlignment="Right"
+                                               VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Popup>
+
                     <Button x:Name="LyricsToggleButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Right" Click="LyricsToggleButton_Click" ToolTip="Toggle Lyrics">
                         <Path Data="{StaticResource IconLyrics}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
                     </Button>
                 </Grid>
+
+                <!-- Brief Volume HUD Pill -->
+                <Border x:Name="VolumeHudBorder"
+                        Grid.Row="0" Grid.RowSpan="7"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,0,54"
+                        Padding="14,7"
+                        CornerRadius="999"
+                        Background="{StaticResource SurfaceElevatedBrush}"
+                        BorderBrush="{StaticResource OutlineBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Panel.ZIndex="900"
+                        Opacity="0"
+                        Visibility="Collapsed">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path x:Name="VolumeHudIconPath" Data="{StaticResource IconVolumeHigh}" Fill="White" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="VolumeHudText" Text="100%" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
 
                 <!-- Mini Equalizer Dialog Overlay Panel (Semi-transparent floating border restricted to Column 1) -->
                 <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="7" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
