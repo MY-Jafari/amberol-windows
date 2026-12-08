@@ -92,10 +92,7 @@
 
             <!-- ================= LEFT COLUMN: PLAY QUEUE (AMBEROL SIDEBAR) ================= -->
             <Border Grid.Column="0" Background="#36000000" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0" ClipToBounds="True">
-                <Grid x:Name="QueuePane" Margin="18,14,18,18" Opacity="0">
-                    <Grid.RenderTransform>
-                        <TranslateTransform X="-24"/>
-                    </Grid.RenderTransform>
+                <Grid x:Name="QueuePane" Width="364" HorizontalAlignment="Right" Margin="18,14,18,18" Opacity="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="12"/>       <!-- Spacing / Title Drag -->
                     <RowDefinition Height="Auto"/>     <!-- Open Folder button -->
@@ -587,10 +584,7 @@
 
             <!-- ================= RIGHT COLUMN: LYRICS ================= -->
             <Border Grid.Column="2" Background="#28000000" BorderBrush="#14FFFFFF" BorderThickness="1,0,0,0" ClipToBounds="True">
-                <Grid x:Name="LyricsPane" Margin="18,14,18,18" Opacity="0">
-                    <Grid.RenderTransform>
-                        <TranslateTransform X="24"/>
-                    </Grid.RenderTransform>
+                <Grid x:Name="LyricsPane" Width="364" HorizontalAlignment="Left" Margin="18,14,18,18" Opacity="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
                     <RowDefinition Height="*"/>        <!-- Synced Lyrics View -->

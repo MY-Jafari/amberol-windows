@@ -2512,113 +2512,112 @@ namespace AmberolWpf.Views
             SetPanelState(nextQueueState, _isLyricsPaneOpen);
         }
 
+        public static readonly DependencyProperty QueueExpandProgressProperty =
+            DependencyProperty.Register(nameof(QueueExpandProgress), typeof(double), typeof(MainWindow),
+                new PropertyMetadata(0.0, OnPanelExpandProgressChanged));
+
+        public static readonly DependencyProperty LyricsExpandProgressProperty =
+            DependencyProperty.Register(nameof(LyricsExpandProgress), typeof(double), typeof(MainWindow),
+                new PropertyMetadata(0.0, OnPanelExpandProgressChanged));
+
+        public double QueueExpandProgress
+        {
+            get => (double)GetValue(QueueExpandProgressProperty);
+            set => SetValue(QueueExpandProgressProperty, value);
+        }
+
+        public double LyricsExpandProgress
+        {
+            get => (double)GetValue(LyricsExpandProgressProperty);
+            set => SetValue(LyricsExpandProgressProperty, value);
+        }
+
+        private double _playerAnchorScreenLeft;
+        private Rect _animWorkArea;
+
+        private static void OnPanelExpandProgressChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is MainWindow win)
+            {
+                win.UpdatePanelLayoutFromProgress();
+            }
+        }
+
+        private void UpdatePanelLayoutFromProgress()
+        {
+            double qW = Math.Round(ColumnWidth * Math.Clamp(QueueExpandProgress, 0.0, 1.0));
+            double lW = Math.Round(ColumnWidth * Math.Clamp(LyricsExpandProgress, 0.0, 1.0));
+
+            ColQueue.Width = new GridLength(qW);
+            ColLyrics.Width = new GridLength(lW);
+            QueuePane.Opacity = Math.Clamp(QueueExpandProgress, 0.0, 1.0);
+            LyricsPane.Opacity = Math.Clamp(LyricsExpandProgress, 0.0, 1.0);
+
+            double targetWinW = ColumnWidth + qW + lW + _shellPad * 2;
+            double targetLeft = Math.Max(_animWorkArea.Left, _playerAnchorScreenLeft - qW);
+            if (targetLeft + targetWinW > _animWorkArea.Right)
+            {
+                targetLeft = Math.Max(_animWorkArea.Left, _animWorkArea.Right - targetWinW);
+            }
+
+            WindowShellHelper.SetWindowBoundsAtomic(this, targetLeft, this.Top, targetWinW, this.Height);
+        }
+
         private void SetPanelState(bool queueOpen, bool lyricsOpen)
         {
-            bool wasQueueOpen = _isQueuePaneOpen;
-            bool wasLyricsOpen = _isLyricsPaneOpen;
             _isQueuePaneOpen = queueOpen;
             _isLyricsPaneOpen = lyricsOpen;
 
             int generation = ++_panelAnimGeneration;
-            TimeSpan queueDur = queueOpen ? Motion.Duration(160) : Motion.Duration(110);
-            TimeSpan lyricsDur = lyricsOpen ? Motion.Duration(160) : Motion.Duration(110);
+            _animWorkArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
+            _playerAnchorScreenLeft = this.Left + ColQueue.Width.Value;
 
-            double targetContentWidth = ColumnWidth + (queueOpen ? ColumnWidth : 0) + (lyricsOpen ? ColumnWidth : 0);
-            double targetWindowWidth = targetContentWidth + _shellPad * 2;
-            Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
+            // Relax MinWidth/MaxWidth during smooth slide so SetWindowPos isn't clamped by WPF
+            this.MinWidth = ColumnWidth + _shellPad * 2;
+            this.MaxWidth = ColumnWidth * 3 + _shellPad * 2;
 
-            if (queueOpen && !wasQueueOpen)
+            TimeSpan dur = Motion.Duration(240);
+            double targetQ = queueOpen ? 1.0 : 0.0;
+            double targetL = lyricsOpen ? 1.0 : 0.0;
+
+            if (dur == TimeSpan.Zero)
             {
-                double desiredLeft = this.Left - ColumnWidth;
-                if (desiredLeft < workArea.Left)
+                BeginAnimation(QueueExpandProgressProperty, null);
+                BeginAnimation(LyricsExpandProgressProperty, null);
+                QueueExpandProgress = targetQ;
+                LyricsExpandProgress = targetL;
+                UpdatePanelLayoutFromProgress();
+                LockWindowWidthAfterPanelAnim();
+                return;
+            }
+
+            var qAnim = new DoubleAnimation(QueueExpandProgress, targetQ, dur)
+            {
+                EasingFunction = queueOpen ? Motion.EaseOut : Motion.EaseInOut
+            };
+            var lAnim = new DoubleAnimation(LyricsExpandProgress, targetL, dur)
+            {
+                EasingFunction = lyricsOpen ? Motion.EaseOut : Motion.EaseInOut
+            };
+
+            qAnim.Completed += (s, e) =>
+            {
+                if (generation == _panelAnimGeneration)
                 {
-                    desiredLeft = workArea.Left;
+                    LockWindowWidthAfterPanelAnim();
                 }
-                this.Left = desiredLeft;
-                ColQueue.Width = new GridLength(ColumnWidth);
-            }
+            };
 
-            if (lyricsOpen && !wasLyricsOpen)
-            {
-                ColLyrics.Width = new GridLength(ColumnWidth);
-            }
-
-            if (targetWindowWidth > this.Width)
-            {
-                this.MaxWidth = targetWindowWidth;
-                this.MinWidth = targetWindowWidth;
-                this.Width = targetWindowWidth;
-
-                if (this.Left + this.Width > workArea.Right)
-                {
-                    this.Left = Math.Max(workArea.Left, workArea.Right - this.Width);
-                }
-            }
-
-            var queueTransform = (TranslateTransform)QueuePane.RenderTransform;
-            if (queueOpen != wasQueueOpen || queueDur == TimeSpan.Zero)
-            {
-                double queueTargetX = queueOpen ? 0 : -24;
-                var queueEase = queueOpen ? Motion.EaseOut : Motion.EaseIn;
-                var queueAnim = new DoubleAnimation(queueOpen ? -24 : queueTransform.X, queueTargetX, queueDur)
-                {
-                    EasingFunction = queueEase
-                };
-
-                if (!queueOpen && wasQueueOpen)
-                {
-                    queueAnim.Completed += (s, e) =>
-                    {
-                        if (_isQueuePaneOpen) return;
-                        ColQueue.Width = new GridLength(0);
-                        ShrinkWindowAfterClose(shiftLeftRightBy: ColumnWidth);
-                    };
-                }
-
-                queueTransform.BeginAnimation(TranslateTransform.XProperty, queueAnim);
-                Motion.AnimateOpacity(QueuePane, queueOpen ? 1.0 : 0.0, queueDur, queueEase);
-            }
-
-            var lyricsTransform = (TranslateTransform)LyricsPane.RenderTransform;
-            if (lyricsOpen != wasLyricsOpen || lyricsDur == TimeSpan.Zero)
-            {
-                double lyricsTargetX = lyricsOpen ? 0 : 24;
-                var lyricsEase = lyricsOpen ? Motion.EaseOut : Motion.EaseIn;
-                var lyricsAnim = new DoubleAnimation(lyricsOpen ? 24 : lyricsTransform.X, lyricsTargetX, lyricsDur)
-                {
-                    EasingFunction = lyricsEase
-                };
-
-                if (!lyricsOpen && wasLyricsOpen)
-                {
-                    lyricsAnim.Completed += (s, e) =>
-                    {
-                        if (_isLyricsPaneOpen) return;
-                        ColLyrics.Width = new GridLength(0);
-                        ShrinkWindowAfterClose(shiftLeftRightBy: 0);
-                    };
-                }
-
-                lyricsTransform.BeginAnimation(TranslateTransform.XProperty, lyricsAnim);
-                Motion.AnimateOpacity(LyricsPane, lyricsOpen ? 1.0 : 0.0, lyricsDur, lyricsEase);
-            }
+            BeginAnimation(QueueExpandProgressProperty, qAnim);
+            BeginAnimation(LyricsExpandProgressProperty, lAnim);
         }
 
-        private void ShrinkWindowAfterClose(double shiftLeftRightBy)
+        private void LockWindowWidthAfterPanelAnim()
         {
             double targetContentWidth = ColumnWidth + (_isQueuePaneOpen ? ColumnWidth : 0) + (_isLyricsPaneOpen ? ColumnWidth : 0);
             double targetWindowWidth = targetContentWidth + _shellPad * 2;
-
-            if (shiftLeftRightBy > 0)
-            {
-                Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
-                double newLeft = Math.Min(this.Left + shiftLeftRightBy, workArea.Right - targetWindowWidth);
-                this.Left = Math.Max(workArea.Left, newLeft);
-            }
-
             this.MinWidth = targetWindowWidth;
             this.MaxWidth = targetWindowWidth;
-            this.Width = targetWindowWidth;
         }
 
         private void SpeedDecrease_Click(object sender, RoutedEventArgs e)

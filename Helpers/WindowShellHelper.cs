@@ -122,6 +122,26 @@ namespace AmberolWpf.Helpers
             return new Point(dpi.DpiScaleX, dpi.DpiScaleY);
         }
 
+        public static void SetWindowBoundsAtomic(Window window, double dipLeft, double dipTop, double dipWidth, double dipHeight)
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            var scale = GetDpiScale(window);
+            int x = (int)Math.Round(dipLeft * scale.X);
+            int y = (int)Math.Round(dipTop * scale.Y);
+            int w = (int)Math.Round(dipWidth * scale.X);
+            int h = (int)Math.Round(dipHeight * scale.Y);
+
+            SetWindowPos(hwnd, IntPtr.Zero, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
