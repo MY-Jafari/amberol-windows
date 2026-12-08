@@ -28,6 +28,7 @@ namespace AmberolWpf.Services
 
         private bool _isChangingTrack = false;
         private int _pauseGeneration = 0;
+        private volatile bool _isPausePending = false;
         private System.Timers.Timer _positionTimer;
 
         // Tracks exact playback position from hardware output bytes
@@ -46,7 +47,7 @@ namespace AmberolWpf.Services
             _positionTimer.Elapsed += OnPositionTimerElapsed;
         }
 
-        public bool IsPlaying => _waveOut?.PlaybackState == PlaybackState.Playing && _pauseGeneration == 0;
+        public bool IsPlaying => _waveOut?.PlaybackState == PlaybackState.Playing && !_isPausePending;
 
         public TimeSpan Position
         {
@@ -184,6 +185,7 @@ namespace AmberolWpf.Services
 
             _isChangingTrack = true;
             _pauseGeneration++;
+            _isPausePending = false;
             FadeOutAndDisposeCurrent();
 
             try
@@ -243,6 +245,7 @@ namespace AmberolWpf.Services
         public void Play()
         {
             _pauseGeneration++;
+            _isPausePending = false;
             if (_waveOut != null)
             {
                 _volumeProvider?.BeginFadeIn(80);
@@ -259,16 +262,31 @@ namespace AmberolWpf.Services
             if (_waveOut == null || _waveOut.PlaybackState != PlaybackState.Playing) return;
 
             int gen = ++_pauseGeneration;
+            _isPausePending = true;
             _positionTimer.Stop();
-            _volumeProvider?.BeginFadeOut(80);
+            _volumeProvider?.BeginFadeOut(60);
 
             var targetWaveOut = _waveOut;
+            var syncCtx = System.Threading.SynchronizationContext.Current;
             _ = Task.Run(async () =>
             {
-                await Task.Delay(85);
-                if (gen == _pauseGeneration && _waveOut == targetWaveOut && targetWaveOut.PlaybackState == PlaybackState.Playing)
+                await Task.Delay(65);
+                if (gen == _pauseGeneration && _waveOut == targetWaveOut)
                 {
-                    try { targetWaveOut.Pause(); } catch { }
+                    if (syncCtx != null)
+                    {
+                        syncCtx.Post(_ =>
+                        {
+                            if (gen == _pauseGeneration && _waveOut == targetWaveOut && targetWaveOut.PlaybackState == PlaybackState.Playing)
+                            {
+                                try { targetWaveOut.Pause(); } catch { }
+                            }
+                        }, null);
+                    }
+                    else if (targetWaveOut.PlaybackState == PlaybackState.Playing)
+                    {
+                        try { targetWaveOut.Pause(); } catch { }
+                    }
                 }
             });
         }
@@ -318,6 +336,7 @@ namespace AmberolWpf.Services
         public void Stop()
         {
             _pauseGeneration++;
+            _isPausePending = false;
             _positionTimer.Stop();
 
             if (_waveOut != null)
