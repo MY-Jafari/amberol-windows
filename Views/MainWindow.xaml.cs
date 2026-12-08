@@ -2514,11 +2514,13 @@ namespace AmberolWpf.Views
             bool nextQueueState = !_isQueuePaneOpen;
             if (nextQueueState)
             {
-                QueueListBox.ItemsSource = null;
-                QueueListBox.ItemsSource = _browsedQueue;
+                if (QueueListBox.ItemsSource == null)
+                {
+                    RefreshQueueListUi();
+                }
                 if (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
                 {
-                    QueueListBox.SelectedIndex = _currentTrackIndex;
+                    QueueListBox.SelectedItem = _queue[_currentTrackIndex];
                     QueueListBox.ScrollIntoView(_queue[_currentTrackIndex]);
                 }
             }
@@ -2596,8 +2598,6 @@ namespace AmberolWpf.Views
             this.MinWidth = ColumnWidth + _shellPad * 2;
             this.MaxWidth = ColumnWidth * 3 + _shellPad * 2;
             WindowShellHelper.SetWindowBoundsAtomic(this, activeLeft, this.Top, activeWinW, this.Height);
-            this.Left = activeLeft;
-            this.Width = activeWinW;
 
             TimeSpan dur = Motion.Duration(220);
             double targetQ = queueOpen ? 1.0 : 0.0;
@@ -2659,8 +2659,6 @@ namespace AmberolWpf.Views
             }
 
             WindowShellHelper.SetWindowBoundsAtomic(this, targetLeft, this.Top, targetWindowWidth, this.Height);
-            this.Left = targetLeft;
-            this.Width = targetWindowWidth;
             this.MinWidth = targetWindowWidth;
             this.MaxWidth = targetWindowWidth;
             UpdateShellClipAndShadow();

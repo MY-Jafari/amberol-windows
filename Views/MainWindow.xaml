@@ -36,11 +36,8 @@
         <!-- Full-window rounded shell container -->
         <Border x:Name="ShellBorder" CornerRadius="12" ClipToBounds="True" BorderBrush="#24FFFFFF" BorderThickness="1" Background="#FF12131A" SizeChanged="ShellBorder_SizeChanged">
             <Grid>
-                <!-- Dynamic Backdrop Layer (fills the entire shell, cached, no live BlurEffect) -->
+                <!-- Dynamic Backdrop Layer (fills the entire shell, no live BlurEffect) -->
                 <Grid x:Name="BackdropGrid">
-                    <Grid.CacheMode>
-                        <BitmapCache/>
-                    </Grid.CacheMode>
                     <!-- Stacked tiny-decoded cover images for smooth crossfade -->
                     <Image x:Name="BackdropImageA" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <Image x:Name="BackdropImageB" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
