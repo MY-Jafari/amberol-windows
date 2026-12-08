@@ -109,7 +109,7 @@ namespace AmberolWpf.Helpers
             return false;
         }
 
-        private static Point GetDpiScale(Visual visual)
+        public static Point GetDpiScale(Visual visual)
         {
             var source = PresentationSource.FromVisual(visual);
             if (source?.CompositionTarget != null)

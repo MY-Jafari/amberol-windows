@@ -95,10 +95,19 @@ namespace AmberolWpf.Views
             this.ResizeMode = ResizeMode.CanResize;
             this.MinHeight = MinContentHeight + _shellPad * 2;
             this.Height = DefaultContentHeight + _shellPad * 2;
-            double initialWidth = ColumnWidth + _shellPad * 2;
-            this.Width = initialWidth;
-            this.MinWidth = initialWidth;
-            this.MaxWidth = initialWidth;
+            if (_useWin11Shell)
+            {
+                this.Width = ColumnWidth;
+                this.MinWidth = ColumnWidth;
+                this.MaxWidth = ColumnWidth * 3;
+            }
+            else
+            {
+                double initialWidth = (ColumnWidth * 3) + _shellPad * 2;
+                this.Width = initialWidth;
+                this.MinWidth = initialWidth;
+                this.MaxWidth = initialWidth;
+            }
 
             WindowChrome.SetWindowChrome(this, new WindowChrome
             {
@@ -110,14 +119,19 @@ namespace AmberolWpf.Views
             });
 
             InitializeComponent();
-
             if (_useWin11Shell)
             {
+                ColQueue.Width = new GridLength(0);
+                ColLyrics.Width = new GridLength(0);
                 ShellMarginGrid.Margin = new Thickness(0);
                 Win10ShadowBorder.Visibility = Visibility.Collapsed;
             }
             else
             {
+                ColQueue.Width = new GridLength(ColumnWidth);
+                ColLyrics.Width = new GridLength(ColumnWidth);
+                QueueColumnBorder.Visibility = Visibility.Hidden;
+                LyricsColumnBorder.Visibility = Visibility.Hidden;
                 ShellMarginGrid.Margin = new Thickness(_shellPad);
                 Win10ShadowBorder.Visibility = Visibility.Visible;
             }
@@ -168,6 +182,35 @@ namespace AmberolWpf.Views
             base.OnClosed(e);
         }
 
+        private void GetVisibleHorizontalSpan(out double visibleLeftOffsetDip, out double visibleWidthDip)
+        {
+            if (_useWin11Shell)
+            {
+                visibleLeftOffsetDip = 0.0;
+                visibleWidthDip = Math.Max(ColumnWidth, this.Width);
+                return;
+            }
+
+            double qHidden = ColumnWidth * (1.0 - Math.Clamp(QueueExpandProgress, 0.0, 1.0));
+            double lHidden = ColumnWidth * (1.0 - Math.Clamp(LyricsExpandProgress, 0.0, 1.0));
+            visibleLeftOffsetDip = _shellPad + qHidden;
+            visibleWidthDip = Math.Max(ColumnWidth, (ColumnWidth * 3) - qHidden - lHidden);
+        }
+
+        private Rect GetCurrentVisibleScreenRect()
+        {
+            GetVisibleHorizontalSpan(out double visLeftOffset, out double visWidth);
+            double contentHeight = Math.Max(MinContentHeight, this.Height - _shellPad * 2);
+            return new Rect(this.Left + visLeftOffset, this.Top + _shellPad, visWidth, contentHeight);
+        }
+
+        private double GetPlayerScreenLeft()
+        {
+            return _useWin11Shell
+                ? this.Left + ColQueue.Width.Value
+                : this.Left + _shellPad + ColumnWidth;
+        }
+
         private void SaveWindowPlacement()
         {
             try
@@ -178,7 +221,11 @@ namespace AmberolWpf.Views
                     : this.RestoreBounds;
 
                 double contentHeight = Math.Max(MinContentHeight, bounds.Height - _shellPad * 2);
-                db.SetSetting("window_left", bounds.Left.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                double playerScreenLeft = _useWin11Shell
+                    ? bounds.Left + ColQueue.Width.Value
+                    : bounds.Left + _shellPad + ColumnWidth;
+
+                db.SetSetting("player_left", playerScreenLeft.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 db.SetSetting("window_top", bounds.Top.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 db.SetSetting("window_height", contentHeight.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
@@ -195,7 +242,7 @@ namespace AmberolWpf.Views
                 WindowShellHelper.EnableWin11RoundedCorners(hwnd);
             }
 
-            // Restore saved window position and height, or center on primary work area
+            // Restore saved player column position and height, or center visible area on primary work area
             try
             {
                 var db = Database.Instance;
@@ -206,16 +253,44 @@ namespace AmberolWpf.Views
                 }
 
                 double targetHeight = contentHeight + _shellPad * 2;
-                bool restored = false;
+                double visibleWidth = _useWin11Shell
+                    ? ColumnWidth
+                    : ColumnWidth + (_restoredQueueOpen ? ColumnWidth : 0.0) + (_restoredLyricsOpen ? ColumnWidth : 0.0);
+                double visibleLeftOffset = _useWin11Shell
+                    ? 0.0
+                    : _shellPad + (_restoredQueueOpen ? 0.0 : ColumnWidth);
 
-                if (double.TryParse(db.GetSetting("window_left", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedLeft) &&
-                    double.TryParse(db.GetSetting("window_top", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedTop))
+                bool hasSavedPlayerLeft = double.TryParse(
+                    db.GetSetting("player_left", ""),
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double savedPlayerLeft);
+
+                if (!hasSavedPlayerLeft && double.TryParse(
+                    db.GetSetting("window_left", ""),
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double legacyWindowLeft))
                 {
-                    if (WindowShellHelper.IsRectOnAnyMonitor(this, savedLeft, savedTop, this.Width, targetHeight))
+                    // Migrate legacy raw window_left to player column screen X
+                    savedPlayerLeft = legacyWindowLeft + _shellPad + (_restoredQueueOpen ? ColumnWidth : 0.0);
+                    hasSavedPlayerLeft = true;
+                }
+
+                bool restored = false;
+                if (hasSavedPlayerLeft && double.TryParse(
+                    db.GetSetting("window_top", ""),
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out double savedTop))
+                {
+                    double visibleLeft = savedPlayerLeft - (_restoredQueueOpen && !_useWin11Shell ? ColumnWidth : 0.0);
+                    if (WindowShellHelper.IsRectOnAnyMonitor(this, visibleLeft, savedTop + _shellPad, visibleWidth, contentHeight))
                     {
-                        var wa = WindowShellHelper.GetWorkAreaForWindow(this, savedLeft, savedTop, this.Width, targetHeight);
+                        var wa = WindowShellHelper.GetWorkAreaForWindow(this, visibleLeft, savedTop + _shellPad, visibleWidth, contentHeight);
                         this.Height = Math.Min(targetHeight, wa.Height);
-                        this.Left = Math.Max(wa.Left, Math.Min(savedLeft, wa.Right - this.Width));
+                        double clampedVisibleLeft = Math.Max(wa.Left, Math.Min(visibleLeft, wa.Right - visibleWidth));
+                        this.Left = clampedVisibleLeft - visibleLeftOffset;
                         this.Top = Math.Max(wa.Top, Math.Min(savedTop, wa.Bottom - this.Height));
                         restored = true;
                     }
@@ -225,7 +300,8 @@ namespace AmberolWpf.Views
                 {
                     var wa = SystemParameters.WorkArea;
                     this.Height = Math.Min(targetHeight, wa.Height);
-                    this.Left = wa.Left + (wa.Width - this.Width) / 2.0;
+                    double centeredVisibleLeft = wa.Left + (wa.Width - visibleWidth) / 2.0;
+                    this.Left = centeredVisibleLeft - visibleLeftOffset;
                     this.Top = wa.Top + (wa.Height - this.Height) / 2.0;
                 }
             }
@@ -277,13 +353,34 @@ namespace AmberolWpf.Views
             }
         }
 
+        private const int WM_NCHITTEST = 0x0084;
+        private static readonly IntPtr HTTRANSPARENT = new IntPtr(-1);
+
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             if (msg == WindowShellHelper.WM_SYSCOMMAND &&
                 (wParam.ToInt32() & 0xFFF0) == WindowShellHelper.SC_MAXIMIZE)
             {
                 handled = true;
+                return IntPtr.Zero;
             }
+
+            if (msg == WM_NCHITTEST && !_useWin11Shell)
+            {
+                int rawX = unchecked((short)((long)lParam & 0xFFFF));
+                var scale = WindowShellHelper.GetDpiScale(this);
+                if (scale.X > 0)
+                {
+                    double relX = (rawX / scale.X) - this.Left;
+                    GetVisibleHorizontalSpan(out double visLeft, out double visWidth);
+                    if (relX < visLeft || relX > visLeft + visWidth)
+                    {
+                        handled = true;
+                        return HTTRANSPARENT;
+                    }
+                }
+            }
+
             return IntPtr.Zero;
         }
 
@@ -308,6 +405,7 @@ namespace AmberolWpf.Views
                 clip.Freeze();
                 ShellBorder.Clip = clip;
                 Win10ShadowBorder.Margin = new Thickness(qHidden, 0, lHidden, 0);
+                DragDropContentGrid.Margin = new Thickness(qHidden + 20, 20, lHidden + 20, 20);
             }
         }
 
@@ -725,8 +823,23 @@ namespace AmberolWpf.Views
             catch { }
         }
 
+        private bool IsPointInVisibleArea(Point windowRelativePoint)
+        {
+            if (_useWin11Shell) return true;
+            GetVisibleHorizontalSpan(out double visLeft, out double visWidth);
+            return windowRelativePoint.X >= visLeft && windowRelativePoint.X <= visLeft + visWidth;
+        }
+
         private void Window_DragOver(object sender, DragEventArgs e)
         {
+            if (!IsPointInVisibleArea(e.GetPosition(this)))
+            {
+                e.Effects = DragDropEffects.None;
+                e.Handled = true;
+                ShowDragDropOverlay(false);
+                return;
+            }
+
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 e.Effects = DragDropEffects.Copy;
@@ -747,6 +860,12 @@ namespace AmberolWpf.Views
         private void Window_Drop(object sender, DragEventArgs e)
         {
             ShowDragDropOverlay(false);
+            if (!IsPointInVisibleArea(e.GetPosition(this)))
+            {
+                e.Handled = true;
+                return;
+            }
+
             if (e.Data.GetDataPresent(DataFormats.FileDrop))
             {
                 string[] filesAndFolders = (string[])e.Data.GetData(DataFormats.FileDrop);
@@ -1311,7 +1430,7 @@ namespace AmberolWpf.Views
             {
                 Title = title,
                 Width = width + 32,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                WindowStartupLocation = WindowStartupLocation.Manual,
                 Owner = this,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStyle = WindowStyle.None,
@@ -1320,6 +1439,18 @@ namespace AmberolWpf.Views
                 ShowInTaskbar = false,
                 UseLayoutRounding = true,
                 SnapsToDevicePixels = true
+            };
+
+            dialog.Loaded += (s, ev) =>
+            {
+                Rect visibleRect = GetCurrentVisibleScreenRect();
+                Rect wa = WindowShellHelper.GetWorkAreaForWindow(this, visibleRect.Left, visibleRect.Top, visibleRect.Width, visibleRect.Height);
+                double dlgW = dialog.ActualWidth > 0 ? dialog.ActualWidth : dialog.Width;
+                double dlgH = dialog.ActualHeight > 0 ? dialog.ActualHeight : dialog.Height;
+                double left = visibleRect.Left + (visibleRect.Width - dlgW) / 2.0;
+                double top = visibleRect.Top + (visibleRect.Height - dlgH) / 2.0;
+                dialog.Left = Math.Max(wa.Left, Math.Min(left, wa.Right - dlgW));
+                dialog.Top = Math.Max(wa.Top, Math.Min(top, wa.Bottom - dlgH));
             };
 
             if (height.HasValue)
@@ -2558,46 +2689,85 @@ namespace AmberolWpf.Views
 
         private void UpdatePanelLayoutFromProgress()
         {
-            QueuePane.Opacity = Math.Clamp(QueueExpandProgress, 0.0, 1.0);
-            LyricsPane.Opacity = Math.Clamp(LyricsExpandProgress, 0.0, 1.0);
+            double qProg = Math.Clamp(QueueExpandProgress, 0.0, 1.0);
+            double lProg = Math.Clamp(LyricsExpandProgress, 0.0, 1.0);
+            QueuePane.Opacity = qProg;
+            LyricsPane.Opacity = lProg;
+
+            if (!_useWin11Shell)
+            {
+                QueueColumnBorder.Visibility = (qProg > 0.001 || _isQueuePaneOpen) ? Visibility.Visible : Visibility.Hidden;
+                LyricsColumnBorder.Visibility = (lProg > 0.001 || _isLyricsPaneOpen) ? Visibility.Visible : Visibility.Hidden;
+            }
+
             UpdateShellClipAndShadow();
         }
 
         private void SetPanelState(bool queueOpen, bool lyricsOpen)
         {
-            bool wasQueueOpen = _isQueuePaneOpen;
-            bool wasLyricsOpen = _isLyricsPaneOpen;
             _isQueuePaneOpen = queueOpen;
             _isLyricsPaneOpen = lyricsOpen;
 
             int generation = ++_panelAnimGeneration;
-            Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
+            Rect visibleRect = GetCurrentVisibleScreenRect();
+            Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, visibleRect.Left, visibleRect.Top, visibleRect.Width, visibleRect.Height);
 
-            // Calculate stationary screen X of the player column
-            double currentLeftCol = ColQueue.Width.Value;
-            double playerScreenLeft = this.Left + currentLeftCol;
-
-            // Expand window & Grid columns immediately (once) for any panel that is opening
-            // so the player column stays at the exact same screen pixel during the entire animation.
-            if (queueOpen && ColQueue.Width.Value < ColumnWidth)
+            if (_useWin11Shell)
             {
-                ColQueue.Width = new GridLength(ColumnWidth);
-            }
-            if (lyricsOpen && ColLyrics.Width.Value < ColumnWidth)
-            {
-                ColLyrics.Width = new GridLength(ColumnWidth);
-            }
+                double currentLeftCol = ColQueue.Width.Value;
+                double playerScreenLeft = this.Left + currentLeftCol;
 
-            double activeWinW = ColumnWidth + ColQueue.Width.Value + ColLyrics.Width.Value + _shellPad * 2;
-            double activeLeft = Math.Max(workArea.Left, playerScreenLeft - ColQueue.Width.Value);
-            if (activeLeft + activeWinW > workArea.Right)
-            {
-                activeLeft = Math.Max(workArea.Left, workArea.Right - activeWinW);
-            }
+                if (queueOpen && ColQueue.Width.Value < ColumnWidth)
+                {
+                    ColQueue.Width = new GridLength(ColumnWidth);
+                }
+                if (lyricsOpen && ColLyrics.Width.Value < ColumnWidth)
+                {
+                    ColLyrics.Width = new GridLength(ColumnWidth);
+                }
 
-            this.MinWidth = ColumnWidth + _shellPad * 2;
-            this.MaxWidth = ColumnWidth * 3 + _shellPad * 2;
-            WindowShellHelper.SetWindowBoundsAtomic(this, activeLeft, this.Top, activeWinW, this.Height);
+                double activeWinW = ColumnWidth + ColQueue.Width.Value + ColLyrics.Width.Value + _shellPad * 2;
+                double activeLeft = Math.Max(workArea.Left, playerScreenLeft - ColQueue.Width.Value);
+                if (activeLeft + activeWinW > workArea.Right)
+                {
+                    activeLeft = Math.Max(workArea.Left, workArea.Right - activeWinW);
+                }
+
+                this.MinWidth = ColumnWidth + _shellPad * 2;
+                this.MaxWidth = ColumnWidth * 3 + _shellPad * 2;
+                WindowShellHelper.SetWindowBoundsAtomic(this, activeLeft, this.Top, activeWinW, this.Height);
+            }
+            else
+            {
+                if (queueOpen)
+                {
+                    QueueColumnBorder.Visibility = Visibility.Visible;
+                }
+                if (lyricsOpen)
+                {
+                    LyricsColumnBorder.Visibility = Visibility.Visible;
+                }
+
+                // Keep window size fixed; move horizontally ONLY if an opening drawer would extend off-screen.
+                double playerLeft = GetPlayerScreenLeft();
+                double targetVisLeft = playerLeft - (queueOpen ? ColumnWidth : 0.0);
+                double targetVisRight = playerLeft + ColumnWidth + (lyricsOpen ? ColumnWidth : 0.0);
+                double shiftX = 0.0;
+
+                if (lyricsOpen && targetVisRight > workArea.Right)
+                {
+                    shiftX -= (targetVisRight - workArea.Right);
+                }
+                if (queueOpen && (targetVisLeft + shiftX) < workArea.Left)
+                {
+                    shiftX += (workArea.Left - (targetVisLeft + shiftX));
+                }
+
+                if (Math.Abs(shiftX) > 0.5)
+                {
+                    this.Left += shiftX;
+                }
+            }
 
             TimeSpan dur = Motion.Duration(220);
             double targetQ = queueOpen ? 1.0 : 0.0;
@@ -2638,29 +2808,28 @@ namespace AmberolWpf.Views
 
         private void FinishPanelCollapseAndLock()
         {
-            Rect workArea = WindowShellHelper.GetWorkAreaForWindow(this, this.Left, this.Top, this.Width, this.Height);
-            double playerScreenLeft = this.Left + ColQueue.Width.Value;
-
-            if (!_isQueuePaneOpen)
+            if (_useWin11Shell)
             {
-                ColQueue.Width = new GridLength(0);
+                double playerScreenLeft = this.Left + ColQueue.Width.Value;
+                if (!_isQueuePaneOpen) ColQueue.Width = new GridLength(0);
+                if (!_isLyricsPaneOpen) ColLyrics.Width = new GridLength(0);
+
+                double targetLeft = playerScreenLeft - ColQueue.Width.Value;
+                double targetWidth = ColumnWidth + ColQueue.Width.Value + ColLyrics.Width.Value + _shellPad * 2;
+                WindowShellHelper.SetWindowBoundsAtomic(this, targetLeft, this.Top, targetWidth, this.Height);
             }
-            if (!_isLyricsPaneOpen)
+            else
             {
-                ColLyrics.Width = new GridLength(0);
+                if (!_isQueuePaneOpen)
+                {
+                    QueueColumnBorder.Visibility = Visibility.Hidden;
+                }
+                if (!_isLyricsPaneOpen)
+                {
+                    LyricsColumnBorder.Visibility = Visibility.Hidden;
+                }
             }
 
-            double targetContentWidth = ColumnWidth + (_isQueuePaneOpen ? ColumnWidth : 0) + (_isLyricsPaneOpen ? ColumnWidth : 0);
-            double targetWindowWidth = targetContentWidth + _shellPad * 2;
-            double targetLeft = Math.Max(workArea.Left, playerScreenLeft - ColQueue.Width.Value);
-            if (targetLeft + targetWindowWidth > workArea.Right)
-            {
-                targetLeft = Math.Max(workArea.Left, workArea.Right - targetWindowWidth);
-            }
-
-            WindowShellHelper.SetWindowBoundsAtomic(this, targetLeft, this.Top, targetWindowWidth, this.Height);
-            this.MinWidth = targetWindowWidth;
-            this.MaxWidth = targetWindowWidth;
             UpdateShellClipAndShadow();
         }
 

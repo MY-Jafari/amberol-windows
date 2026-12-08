@@ -88,7 +88,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- ================= LEFT COLUMN: PLAY QUEUE (AMBEROL SIDEBAR) ================= -->
-            <Border Grid.Column="0" Background="#36000000" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0" ClipToBounds="True">
+            <Border x:Name="QueueColumnBorder" Grid.Column="0" Background="#36000000" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0" ClipToBounds="True">
                 <Grid x:Name="QueuePane" Width="364" HorizontalAlignment="Right" Margin="18,14,18,18" Opacity="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="12"/>       <!-- Spacing / Title Drag -->
@@ -379,18 +379,22 @@
                 <!-- Row 4: Centered Track Info (Title, Artist, Album - Amberol style) -->
                 <StackPanel Grid.Row="4" x:Name="TrackInfoPanel" Visibility="Collapsed" Margin="0,14,0,0" HorizontalAlignment="Stretch">
                     <Grid x:Name="TitleClipHost" ClipToBounds="True" HorizontalAlignment="Center" MaxWidth="340" SizeChanged="MarqueeHost_SizeChanged">
-                        <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}" TextAlignment="Center">
-                            <TextBlock.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </TextBlock.RenderTransform>
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform X="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </StackPanel>
                     </Grid>
                     <Grid x:Name="ArtistClipHost" ClipToBounds="True" Margin="0,3,0,0" HorizontalAlignment="Center" MaxWidth="340" SizeChanged="MarqueeHost_SizeChanged">
-                        <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}" TextAlignment="Center">
-                            <TextBlock.RenderTransform>
-                                <TranslateTransform X="0"/>
-                            </TextBlock.RenderTransform>
-                        </TextBlock>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}">
+                                <TextBlock.RenderTransform>
+                                    <TranslateTransform X="0"/>
+                                </TextBlock.RenderTransform>
+                            </TextBlock>
+                        </StackPanel>
                     </Grid>
                     <TextBlock x:Name="TrackAlbumText" Text="" Foreground="#8CFFFFFF" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" MaxWidth="340"/>
                 </StackPanel>
@@ -580,7 +584,7 @@
             </Grid>
 
             <!-- ================= RIGHT COLUMN: LYRICS ================= -->
-            <Border Grid.Column="2" Background="#28000000" BorderBrush="#14FFFFFF" BorderThickness="1,0,0,0" ClipToBounds="True">
+            <Border x:Name="LyricsColumnBorder" Grid.Column="2" Background="#28000000" BorderBrush="#14FFFFFF" BorderThickness="1,0,0,0" ClipToBounds="True">
                 <Grid x:Name="LyricsPane" Width="364" HorizontalAlignment="Left" Margin="18,14,18,18" Opacity="0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
@@ -635,7 +639,7 @@
                 Opacity="0"
                 IsHitTestVisible="False"
                 Panel.ZIndex="2000">
-            <Grid Margin="20">
+            <Grid x:Name="DragDropContentGrid" Margin="20">
                 <Rectangle Stroke="{DynamicResource AccentBrush}"
                            StrokeThickness="2"
                            StrokeDashArray="6 4"
