@@ -157,7 +157,6 @@ namespace AmberolWpf.Views
             AudioEngine.Instance.PositionChanged -= AudioEngine_PositionChanged;
             AudioEngine.Instance.PlaybackFinished -= AudioEngine_PlaybackFinished;
 
-            VolumePopup.IsOpen = false;
             _sessionSaveTimer?.Stop();
             _toastTimer?.Stop();
             _volumeSaveTimer?.Stop();
@@ -292,7 +291,7 @@ namespace AmberolWpf.Views
         {
             if (!_useWin11Shell && ShellBorder.ActualWidth > 0 && ShellBorder.ActualHeight > 0)
             {
-                var clip = new RectangleGeometry(new Rect(0, 0, ShellBorder.ActualWidth, ShellBorder.ActualHeight), 8, 8);
+                var clip = new RectangleGeometry(new Rect(0, 0, ShellBorder.ActualWidth, ShellBorder.ActualHeight), 12, 12);
                 clip.Freeze();
                 ShellBorder.Clip = clip;
             }
@@ -1049,6 +1048,7 @@ namespace AmberolWpf.Views
             // Update details & marquee
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = track.Artist;
+            TrackAlbumText.Text = string.IsNullOrWhiteSpace(track.Album) ? "" : track.Album;
             UpdateMarquee();
             RemainingTimeText.Text = FormatTime(track.Duration);
             CurrentTimeText.Text = "0:00";
@@ -1702,6 +1702,8 @@ namespace AmberolWpf.Views
         {
             Dispatcher.Invoke(() =>
             {
+                if (_queue == null || _queue.Count == 0) return;
+
                 if (_isRepeat)
                 {
                     SelectTrack(_currentTrackIndex, playImmediately: true);
@@ -2556,9 +2558,9 @@ namespace AmberolWpf.Views
             var queueTransform = (TranslateTransform)QueuePane.RenderTransform;
             if (queueOpen != wasQueueOpen || queueDur == TimeSpan.Zero)
             {
-                double queueTargetX = queueOpen ? 0 : ColumnWidth;
+                double queueTargetX = queueOpen ? 0 : -24;
                 var queueEase = queueOpen ? Motion.EaseOut : Motion.EaseIn;
-                var queueAnim = new DoubleAnimation(queueTransform.X, queueTargetX, queueDur)
+                var queueAnim = new DoubleAnimation(queueOpen ? -24 : queueTransform.X, queueTargetX, queueDur)
                 {
                     EasingFunction = queueEase
                 };
@@ -2575,26 +2577,14 @@ namespace AmberolWpf.Views
 
                 queueTransform.BeginAnimation(TranslateTransform.XProperty, queueAnim);
                 Motion.AnimateOpacity(QueuePane, queueOpen ? 1.0 : 0.0, queueDur, queueEase);
-
-                // Subtle 40ms stagger on inner playlists section when opening
-                if (queueOpen && queueDur > TimeSpan.Zero)
-                {
-                    var playlistsTx = (TranslateTransform)QueuePlaylistsSection.RenderTransform;
-                    var staggerAnim = new DoubleAnimation(16, 0, queueDur)
-                    {
-                        BeginTime = TimeSpan.FromMilliseconds(40),
-                        EasingFunction = Motion.EaseOut
-                    };
-                    playlistsTx.BeginAnimation(TranslateTransform.XProperty, staggerAnim);
-                }
             }
 
             var lyricsTransform = (TranslateTransform)LyricsPane.RenderTransform;
             if (lyricsOpen != wasLyricsOpen || lyricsDur == TimeSpan.Zero)
             {
-                double lyricsTargetX = lyricsOpen ? 0 : -ColumnWidth;
+                double lyricsTargetX = lyricsOpen ? 0 : 24;
                 var lyricsEase = lyricsOpen ? Motion.EaseOut : Motion.EaseIn;
-                var lyricsAnim = new DoubleAnimation(lyricsTransform.X, lyricsTargetX, lyricsDur)
+                var lyricsAnim = new DoubleAnimation(lyricsOpen ? 24 : lyricsTransform.X, lyricsTargetX, lyricsDur)
                 {
                     EasingFunction = lyricsEase
                 };
@@ -3289,19 +3279,6 @@ namespace AmberolWpf.Views
 
         #region Volume Control & Keyboard Shortcuts
 
-        private void VolumeButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (VolumePopup.IsOpen)
-            {
-                ToggleMute();
-            }
-            else
-            {
-                SyncVolumeUi();
-                VolumePopup.IsOpen = true;
-            }
-        }
-
         private void VolumeMuteButton_Click(object sender, RoutedEventArgs e)
         {
             ToggleMute();
@@ -3353,7 +3330,7 @@ namespace AmberolWpf.Views
 
         private void SyncVolumeUi()
         {
-            if (VolumeSlider == null || VolumePercentText == null || VolumeIconPath == null || VolumePopupIconPath == null || VolumeHudIconPath == null || VolumeHudText == null)
+            if (VolumeSlider == null || VolumeIconPath == null || VolumeHudIconPath == null || VolumeHudText == null)
             {
                 return;
             }
@@ -3366,7 +3343,6 @@ namespace AmberolWpf.Views
 
                 VolumeSlider.Value = pos;
                 int pct = (int)Math.Round(pos * 100);
-                VolumePercentText.Text = muted ? "0%" : $"{pct}%";
 
                 string iconKey = muted
                     ? "IconVolumeMuted"
@@ -3375,7 +3351,6 @@ namespace AmberolWpf.Views
                 if (TryFindResource(iconKey) is Geometry geom)
                 {
                     VolumeIconPath.Data = geom;
-                    VolumePopupIconPath.Data = geom;
                     VolumeHudIconPath.Data = geom;
                 }
                 VolumeHudText.Text = muted ? "Muted" : $"{pct}%";
@@ -3448,12 +3423,7 @@ namespace AmberolWpf.Views
 
             if (e.Key == Key.Escape)
             {
-                if (VolumePopup.IsOpen)
-                {
-                    VolumePopup.IsOpen = false;
-                    e.Handled = true;
-                }
-                else if (EqDialogOverlay.Visibility == Visibility.Visible)
+                if (EqDialogOverlay.Visibility == Visibility.Visible)
                 {
                     CloseEq_Click(this, new RoutedEventArgs());
                     e.Handled = true;

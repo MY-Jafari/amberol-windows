@@ -7,7 +7,7 @@
     <FontFamily x:Key="AmberolFontFamily">pack://application:,,,/font/#Google Sans, Segoe UI</FontFamily>
 
     <!-- ==================== DESIGN TOKENS: RADII ==================== -->
-    <CornerRadius x:Key="RadiusWindow">8</CornerRadius>
+    <CornerRadius x:Key="RadiusWindow">12</CornerRadius>
     <CornerRadius x:Key="RadiusPanel">12</CornerRadius>
     <CornerRadius x:Key="RadiusCover">12</CornerRadius>
     <CornerRadius x:Key="RadiusRow">10</CornerRadius>
@@ -719,13 +719,13 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid x:Name="Root" VerticalAlignment="Center" Background="Transparent" Cursor="Hand">
-                        <Border Height="4" Background="#2EFFFFFF" CornerRadius="2" VerticalAlignment="Center"/>
+                        <Border Height="5" Background="#2EFFFFFF" CornerRadius="2.5" VerticalAlignment="Center"/>
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
                                 <RepeatButton Command="Slider.DecreaseLarge" IsTabStop="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="4" Background="{DynamicResource AccentBrush}" CornerRadius="2" VerticalAlignment="Center"/>
+                                            <Border Height="5" Background="#CCFFFFFF" CornerRadius="2.5" VerticalAlignment="Center"/>
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>

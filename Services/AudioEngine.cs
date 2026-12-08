@@ -78,6 +78,7 @@ namespace AmberolWpf.Services
                     _speedProvider?.Reset();
                     // Record offset so GetPosition() delta is relative to the seek point
                     _positionAtSeek = value;
+                    _volumeProvider?.ResetEof();
                     if (_waveOut != null)
                         _waveOutBytesAtSeek = _waveOut.GetPosition();
                 }
@@ -339,18 +340,19 @@ namespace AmberolWpf.Services
             _volumeProvider = null;
         }
 
-        private void OnPlaybackStopped(object sender, StoppedEventArgs e)
+        private void OnPlaybackStopped(object? sender, StoppedEventArgs e)
         {
             _positionTimer.Stop();
-            
-            // If the track stopped naturally and was not stopped by user actions
-            if (!_isChangingTrack)
+
+            // Ignore events from disposed/old WaveOut instances or during track transitions
+            if (_isChangingTrack || sender != _waveOut) return;
+
+            bool reachedEof = _volumeProvider?.EofReached == true;
+            bool nearEnd = _audioReader != null && (_audioReader.TotalTime - _audioReader.CurrentTime).TotalSeconds < 5.0;
+
+            if (reachedEof || nearEnd)
             {
-                // Double check if we reached the end of the file (within 0.5s)
-                if (_audioReader != null && (_audioReader.TotalTime - _audioReader.CurrentTime).TotalSeconds < 0.5)
-                {
-                    PlaybackFinished?.Invoke(this, EventArgs.Empty);
-                }
+                PlaybackFinished?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -383,6 +385,13 @@ namespace AmberolWpf.Services
             _source = source;
             // 2 seconds buffer based on sample rate and channels
             _sourceBuffer = new float[source.WaveFormat.SampleRate * source.WaveFormat.Channels * 2];
+        }
+
+        public bool EofReached { get; private set; }
+
+        public void ResetEof()
+        {
+            EofReached = false;
         }
 
         public WaveFormat WaveFormat => _source.WaveFormat;
@@ -498,6 +507,13 @@ namespace AmberolWpf.Services
             UpdateFilters();
         }
 
+        public bool EofReached { get; private set; }
+
+        public void ResetEof()
+        {
+            EofReached = false;
+        }
+
         public WaveFormat WaveFormat => _source.WaveFormat;
 
         public bool Enabled
@@ -584,6 +600,13 @@ namespace AmberolWpf.Services
             Gain = gain;
         }
 
+        public bool EofReached { get; private set; }
+
+        public void ResetEof()
+        {
+            EofReached = false;
+        }
+
         public WaveFormat WaveFormat => _source.WaveFormat;
 
         public int Read(float[] buffer, int offset, int count)
@@ -627,6 +650,13 @@ namespace AmberolWpf.Services
             _sampleRate = Math.Max(8000, source.WaveFormat.SampleRate);
             _currentUserGain = Math.Clamp(initialUserGain, 0f, 1f);
             _targetUserGain = _currentUserGain;
+        }
+
+        public bool EofReached { get; private set; }
+
+        public void ResetEof()
+        {
+            EofReached = false;
         }
 
         public WaveFormat WaveFormat => _source.WaveFormat;
@@ -674,7 +704,11 @@ namespace AmberolWpf.Services
         public int Read(float[] buffer, int offset, int count)
         {
             int samplesRead = _source.Read(buffer, offset, count);
-            if (samplesRead <= 0) return samplesRead;
+            if (samplesRead <= 0)
+            {
+                EofReached = true;
+                return samplesRead;
+            }
 
             float userGain;
             float targetUserGain;

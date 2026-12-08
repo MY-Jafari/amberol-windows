@@ -23,18 +23,18 @@
     </Window.Resources>
 
     <Grid x:Name="ShellMarginGrid" Background="{x:Null}">
-        <!-- Windows 10 soft shadow host (hidden on Windows 11 where DWM provides native shadow) -->
-        <Border x:Name="Win10ShadowBorder" CornerRadius="8" Background="#FF12131A" IsHitTestVisible="False" Visibility="Collapsed">
+        <!-- Soft shadow host -->
+        <Border x:Name="Win10ShadowBorder" CornerRadius="12" Background="#FF12131A" IsHitTestVisible="False" Visibility="Collapsed">
             <Border.CacheMode>
                 <BitmapCache/>
             </Border.CacheMode>
             <Border.Effect>
-                <DropShadowEffect BlurRadius="20" Color="Black" Opacity="0.55" ShadowDepth="4" Direction="270"/>
+                <DropShadowEffect BlurRadius="26" Color="Black" Opacity="0.55" ShadowDepth="6" Direction="270"/>
             </Border.Effect>
         </Border>
 
         <!-- Full-window rounded shell container -->
-        <Border x:Name="ShellBorder" CornerRadius="8" ClipToBounds="True" BorderBrush="#26FFFFFF" BorderThickness="1" Background="#FF12131A" SizeChanged="ShellBorder_SizeChanged">
+        <Border x:Name="ShellBorder" CornerRadius="12" ClipToBounds="True" BorderBrush="#24FFFFFF" BorderThickness="1" Background="#FF12131A" SizeChanged="ShellBorder_SizeChanged">
             <Grid>
                 <!-- Dynamic Backdrop Layer (fills the entire shell, cached, no live BlurEffect) -->
                 <Grid x:Name="BackdropGrid">
@@ -90,11 +90,11 @@
                 <ColumnDefinition x:Name="ColLyrics" Width="0"/>    <!-- Column 2: Lyrics Overlay -->
             </Grid.ColumnDefinitions>
 
-            <!-- ================= LEFT COLUMN: PLAY QUEUE ================= -->
-            <Grid Grid.Column="0" ClipToBounds="True">
-                <Grid x:Name="QueuePane" Margin="24,12,0,24">
+            <!-- ================= LEFT COLUMN: PLAY QUEUE (AMBEROL SIDEBAR) ================= -->
+            <Border Grid.Column="0" Background="#36000000" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0" ClipToBounds="True">
+                <Grid x:Name="QueuePane" Margin="18,14,18,18" Opacity="0">
                     <Grid.RenderTransform>
-                        <TranslateTransform X="400"/>
+                        <TranslateTransform X="-24"/>
                     </Grid.RenderTransform>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
@@ -279,49 +279,45 @@
                         <TextBlock Text="Clear Cache" Foreground="#80FFFFFF" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </Button>
                 </StackPanel>
-            </Grid>
-        </Grid>
+                </Grid>
+            </Border>
 
             <!-- ================= MIDDLE COLUMN: MAIN MUSIC PLAYER ================= -->
-            <Grid Grid.Column="1" Margin="24,12,24,24">
+            <Grid Grid.Column="1" Margin="24,14,24,20">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="40"/>       <!-- Title bar & system controls -->
+                    <RowDefinition Height="34"/>       <!-- Window controls -->
                     <RowDefinition Height="*"/>        <!-- Album Art / Welcome screen -->
-                    <RowDefinition Height="Auto"/>     <!-- Track Info -->
                     <RowDefinition Height="Auto"/>     <!-- Waveform Progress -->
-                    <RowDefinition Height="Auto"/>     <!-- Times & Quality badge -->
+                    <RowDefinition Height="Auto"/>     <!-- Time Labels & Quality badge -->
+                    <RowDefinition Height="Auto"/>     <!-- Centered Track Info -->
                     <RowDefinition Height="Auto"/>     <!-- Playback Controls -->
+                    <RowDefinition Height="Auto"/>     <!-- Inline Volume Slider -->
                     <RowDefinition Height="Auto"/>     <!-- Bottom Toolbar -->
                 </Grid.RowDefinitions>
 
-                <!-- Row 0: Custom drag title bar and controls -->
+                <!-- Row 0: Custom drag title bar and window controls -->
                 <Grid Grid.Row="0" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
-                    <!-- Queue Button on Top Left -->
-                    <Button x:Name="QueueToggleButton" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" HorizontalAlignment="Left" Click="QueueToggleButton_Click" ToolTip="Show Play Queue" AutomationProperties.Name="Toggle Play Queue">
-                        <Path Data="{StaticResource IconHamburger}" Stroke="#B3FFFFFF" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="14" Height="14" Stretch="Uniform"/>
-                    </Button>
-                    
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="MinimizeButton_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize Window">
-                            <Path Data="{StaticResource IconMinimize}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform"/>
+                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Background="#1AFFFFFF" Click="MinimizeButton_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize Window">
+                            <Path Data="{StaticResource IconMinimize}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="11" Height="11" Stretch="Uniform"/>
                         </Button>
-                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Margin="8,0,0,0" Click="CloseButton_Click" ToolTip="Close" AutomationProperties.Name="Close Window">
-                            <Path Data="{StaticResource IconClose}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="12" Height="12" Stretch="Uniform"/>
+                        <Button Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Margin="8,0,0,0" Background="#1AFFFFFF" Click="CloseButton_Click" ToolTip="Close" AutomationProperties.Name="Close Window">
+                            <Path Data="{StaticResource IconClose}" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="11" Height="11" Stretch="Uniform"/>
                         </Button>
                     </StackPanel>
                 </Grid>
 
                 <!-- Row 1: Album Art or Welcome Screen container -->
-                <Grid x:Name="CoverContainer" Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" SizeChanged="CoverContainer_SizeChanged">
+                <Grid x:Name="CoverContainer" Grid.Row="1" VerticalAlignment="Stretch" HorizontalAlignment="Stretch" Margin="0,4,0,0" SizeChanged="CoverContainer_SizeChanged">
                     <!-- Welcome Screen (scans folder) -->
                     <StackPanel x:Name="WelcomePanel" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Border Width="110" Height="110" CornerRadius="12" ClipToBounds="True" HorizontalAlignment="Center" Margin="0,0,0,24">
                             <Image Source="pack://application:,,,/icon.png" Stretch="UniformToFill"/>
                         </Border>
-                        <TextBlock Text="Amberol" Foreground="White" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,24,0,0"/>
+                        <TextBlock Text="Amberol" Foreground="White" FontSize="22" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,16,0,0"/>
                         <TextBlock Text="Select a folder or add songs to listen your music library."
-                                   Foreground="#B3FFFFFF" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Width="260" LineHeight="18" Margin="0,12,0,0"/>
-                        <Button Style="{StaticResource AccentTextButtonStyle}" Content="Add Folder" Click="ScanFolder_Click" Margin="0,24,0,0" Width="160"/>
+                                   Foreground="#B3FFFFFF" FontSize="12.5" TextAlignment="Center" TextWrapping="Wrap" Width="260" LineHeight="18" Margin="0,10,0,0"/>
+                        <Button Style="{StaticResource AccentTextButtonStyle}" Content="Add Folder" Click="ScanFolder_Click" Margin="0,22,0,0" Width="160"/>
                     </StackPanel>
 
                     <!-- Now Playing Cover Art with cached soft drop shadow -->
@@ -336,209 +332,154 @@
                                 <BitmapCache/>
                             </Border.CacheMode>
                             <Border.Effect>
-                                <DropShadowEffect BlurRadius="24" Color="Black" Opacity="0.45" ShadowDepth="6" Direction="270"/>
+                                <DropShadowEffect BlurRadius="24" Color="Black" Opacity="0.5" ShadowDepth="6" Direction="270"/>
                             </Border.Effect>
                         </Border>
-                        <Border x:Name="AlbumArtBorder" Width="240" Height="240" CornerRadius="12" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#1AFFFFFF" BorderThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <Grid>
-                            <!-- Default cover placeholder -->
-                            <Border Background="#1AFFFFFF">
-                                <Path Data="{StaticResource IconMusicNote}" Fill="#B3FFFFFF" Width="60" Height="60" Stretch="Uniform"/>
-                            </Border>
-                            <!-- Album art crossfade layers -->
-                            <Image x:Name="AlbumArtImageA" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
-                                <Image.RenderTransform>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                </Image.RenderTransform>
-                            </Image>
-                            <Image x:Name="AlbumArtImageB" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
-                                <Image.RenderTransform>
-                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                </Image.RenderTransform>
-                            </Image>
-                        </Grid>
-                    </Border>
+                        <Border x:Name="AlbumArtBorder" Width="240" Height="240" CornerRadius="12" ClipToBounds="True" Visibility="Collapsed" BorderBrush="#14FFFFFF" BorderThickness="1" SnapsToDevicePixels="True" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Grid>
+                                <!-- Default cover placeholder -->
+                                <Border Background="#1AFFFFFF">
+                                    <Path Data="{StaticResource IconMusicNote}" Fill="#B3FFFFFF" Width="60" Height="60" Stretch="Uniform"/>
+                                </Border>
+                                <!-- Album art crossfade layers -->
+                                <Image x:Name="AlbumArtImageA" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                    <Image.RenderTransform>
+                                        <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                    </Image.RenderTransform>
+                                </Image>
+                                <Image x:Name="AlbumArtImageB" Stretch="UniformToFill" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                    <Image.RenderTransform>
+                                        <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                    </Image.RenderTransform>
+                                </Image>
+                            </Grid>
+                        </Border>
                     </Grid>
                 </Grid>
 
-                <!-- Row 2: Track Info (Title, Artist, and Action Buttons) -->
-                <Grid Grid.Row="2" x:Name="TrackInfoPanel" Visibility="Collapsed" Margin="0,18,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <!-- Track Title (marquee when overflowing) -->
-                        <Grid x:Name="TitleClipHost" ClipToBounds="True" SizeChanged="MarqueeHost_SizeChanged">
-                            <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}">
-                                <TextBlock.RenderTransform>
-                                    <TranslateTransform X="0"/>
-                                </TextBlock.RenderTransform>
-                            </TextBlock>
-                        </Grid>
-                        <!-- Artist Name (marquee when overflowing) -->
-                        <Grid x:Name="ArtistClipHost" ClipToBounds="True" Margin="0,3,0,0" SizeChanged="MarqueeHost_SizeChanged">
-                            <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}">
-                                <TextBlock.RenderTransform>
-                                    <TranslateTransform X="0"/>
-                                </TextBlock.RenderTransform>
-                            </TextBlock>
-                        </Grid>
-                    </StackPanel>
-
-                    <!-- Action buttons: Star (Favorite) and Option dot -->
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="FavoriteButton_Click" ToolTip="Favorite" AutomationProperties.Name="Toggle Favorite">
-                            <Path x:Name="FavoriteStarPath" Data="{StaticResource IconStarOutline}" Fill="Transparent" Stroke="White" StrokeThickness="1.5" Width="18" Height="18" Stretch="Uniform"/>
-                        </Button>
-                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="4,0,0,0" Click="OptionsButton_Click" ToolTip="More Options" AutomationProperties.Name="More Options">
-                            <Path Data="{StaticResource IconMoreOptions}" Fill="White" Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"/>
-                        </Button>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Row 3: Waveform Progress Bar -->
-                <controls:WaveformControl x:Name="WaveformBar" Grid.Row="3" Height="42" Visibility="Collapsed" Margin="0,16,0,0"
+                <!-- Row 2: Waveform Progress Bar -->
+                <controls:WaveformControl x:Name="WaveformBar" Grid.Row="2" Height="44" Visibility="Collapsed" Margin="0,16,0,0"
                                           SeekRequested="WaveformBar_SeekRequested"
                                           SeekPreviewChanged="WaveformBar_SeekPreviewChanged"/>
 
-                <!-- Row 4: Timeline labels (Current Time, Lossless badge, Total Time) -->
-                <Grid Grid.Row="4" x:Name="TimeLabelsPanel" Visibility="Collapsed" Margin="0,6,0,0">
+                <!-- Row 3: Timeline labels (Current Time, Quality badge, Remaining Time) -->
+                <Grid Grid.Row="3" x:Name="TimeLabelsPanel" Visibility="Collapsed" Margin="0,6,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    
-                    <!-- Current playback position -->
-                    <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="0:00" Foreground="#C6FFFFFF" FontSize="11" FontFamily="Consolas, Courier New"/>
 
-                    <!-- Quality Badge in middle -->
-                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#14FFFFFF" CornerRadius="999" Padding="8,2,8,2" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                    <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="0:00" Foreground="#CCFFFFFF" FontSize="11.5" FontWeight="SemiBold"/>
+
+                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#12FFFFFF" CornerRadius="999" Padding="8,2" BorderBrush="#14FFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconMusicNote}" Fill="#B3FFFFFF" Width="10" Height="10" Stretch="Uniform" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="QualityBadgeText" Text="Lossless" Foreground="#B3FFFFFF" FontSize="9" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                            <Path Data="{StaticResource IconMusicNote}" Fill="#99FFFFFF" Width="9" Height="9" Stretch="Uniform" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="QualityBadgeText" Text="Lossless" Foreground="#99FFFFFF" FontSize="9" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Border>
 
-                    <!-- Remaining time -->
-                    <TextBlock x:Name="RemainingTimeText" Grid.Column="2" Text="0:00" Foreground="#C6FFFFFF" FontSize="11" FontFamily="Consolas, Courier New"/>
+                    <TextBlock x:Name="RemainingTimeText" Grid.Column="2" Text="-0:00" Foreground="#CCFFFFFF" FontSize="11.5" FontWeight="SemiBold"/>
                 </Grid>
 
-                <!-- Row 5: Playback Control Pill (Shuffle on Left, Repeat on Right, Playback Controls Centered) -->
-                <Grid Grid.Row="5" x:Name="PlaybackControlsPanel" Visibility="Collapsed" Margin="0,20,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/> <!-- Shuffle -->
-                        <ColumnDefinition Width="*"/>    <!-- Center spacing -->
-                        <ColumnDefinition Width="Auto"/> <!-- Prev/Play/Next -->
-                        <ColumnDefinition Width="*"/>    <!-- Center spacing -->
-                        <ColumnDefinition Width="Auto"/> <!-- Repeat -->
-                    </Grid.ColumnDefinitions>
+                <!-- Row 4: Centered Track Info (Title, Artist, Album - Amberol style) -->
+                <StackPanel Grid.Row="4" x:Name="TrackInfoPanel" Visibility="Collapsed" Margin="0,14,0,0" HorizontalAlignment="Stretch">
+                    <Grid x:Name="TitleClipHost" ClipToBounds="True" HorizontalAlignment="Center" MaxWidth="340" SizeChanged="MarqueeHost_SizeChanged">
+                        <TextBlock x:Name="TrackTitleText" Text="Song Title" Style="{StaticResource TitleTextStyle}" TextAlignment="Center">
+                            <TextBlock.RenderTransform>
+                                <TranslateTransform X="0"/>
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
+                    </Grid>
+                    <Grid x:Name="ArtistClipHost" ClipToBounds="True" Margin="0,3,0,0" HorizontalAlignment="Center" MaxWidth="340" SizeChanged="MarqueeHost_SizeChanged">
+                        <TextBlock x:Name="TrackArtistText" Text="Artist Name" Style="{StaticResource SubtitleTextStyle}" TextAlignment="Center">
+                            <TextBlock.RenderTransform>
+                                <TranslateTransform X="0"/>
+                            </TextBlock.RenderTransform>
+                        </TextBlock>
+                    </Grid>
+                    <TextBlock x:Name="TrackAlbumText" Text="" Foreground="#8CFFFFFF" FontSize="12" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" MaxWidth="340"/>
+                </StackPanel>
 
-                    <!-- Shuffle on the far left -->
-                    <Button x:Name="ShuffleButton" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="ShuffleButton_Click" ToolTip="Shuffle Off" AutomationProperties.Name="Toggle Shuffle" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconShuffle}" Fill="#66FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
+                <!-- Row 5: Playback Controls (Prev - Big Play - Next) -->
+                <StackPanel Grid.Row="5" x:Name="PlaybackControlsPanel" Visibility="Collapsed" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,16,0,0">
+                    <Button Style="{StaticResource IconButtonStyle}" Width="40" Height="40" Background="#1AFFFFFF" Click="PreviousButton_Click" ToolTip="Previous Track" AutomationProperties.Name="Previous Track" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconPrevious}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
                     </Button>
 
-                    <!-- Main controls in the center -->
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <!-- Previous -->
-                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="PreviousButton_Click" ToolTip="Previous Track" AutomationProperties.Name="Previous Track" VerticalAlignment="Center">
-                            <Path Data="{StaticResource IconPrevious}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
+                    <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Width="54" Height="54" Margin="18,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" AutomationProperties.Name="Play or Pause" VerticalAlignment="Center">
+                        <Grid Width="22" Height="22">
+                            <Path x:Name="PlayIconPath" Data="{StaticResource IconPlay}" Fill="White" Width="20" Height="20" Stretch="Uniform" Margin="3,0,0,0" Opacity="1" RenderTransformOrigin="0.5,0.5">
+                                <Path.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                </Path.RenderTransform>
+                            </Path>
+                            <Path x:Name="PauseIconPath" Data="{StaticResource IconPause}" Fill="White" Width="20" Height="20" Stretch="Uniform" Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                <Path.RenderTransform>
+                                    <ScaleTransform ScaleX="0.85" ScaleY="0.85"/>
+                                </Path.RenderTransform>
+                            </Path>
+                        </Grid>
+                    </Button>
+
+                    <Button Style="{StaticResource IconButtonStyle}" Width="40" Height="40" Background="#1AFFFFFF" Click="NextButton_Click" ToolTip="Next Track" AutomationProperties.Name="Next Track" VerticalAlignment="Center">
+                        <Path Data="{StaticResource IconNext}" Fill="White" Width="15" Height="15" Stretch="Uniform"/>
+                    </Button>
+                </StackPanel>
+
+                <!-- Row 6: Inline Volume Bar (matching GNOME Amberol) -->
+                <Grid x:Name="VolumeBarPanel" Grid.Row="6" Margin="16,14,16,0" Visibility="{Binding Visibility, ElementName=PlaybackControlsPanel}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="VolumeMuteButton" Grid.Column="0" Style="{StaticResource IconButtonStyle}" Width="28" Height="28" Click="VolumeMuteButton_Click" MouseWheel="VolumeButton_MouseWheel" ToolTip="Mute (M)" AutomationProperties.Name="Toggle Mute">
+                        <Path x:Name="VolumeIconPath" Data="{StaticResource IconVolumeLow}" Fill="#CCFFFFFF" Width="15" Height="15" Stretch="Uniform"/>
+                    </Button>
+                    <Slider x:Name="VolumeSlider" Grid.Column="1"
+                            Style="{StaticResource DarkHorizontalSliderStyle}"
+                            Margin="10,0"
+                            SmallChange="0.05"
+                            LargeChange="0.1"
+                            MouseWheel="VolumeButton_MouseWheel"
+                            ValueChanged="VolumeSlider_ValueChanged"/>
+                    <Path Grid.Column="2" Data="{StaticResource IconVolumeHigh}" Fill="#CCFFFFFF" Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                </Grid>
+
+                <!-- Row 7: Bottom Toolbar (Queue & Shuffle on Left; Favorite, Lyrics, Repeat & Menu on Right) -->
+                <Grid x:Name="BottomToolbarPanel" Grid.Row="7" Margin="0,14,0,0" VerticalAlignment="Bottom">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <Button x:Name="QueueToggleButton" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Background="#1AFFFFFF" Click="QueueToggleButton_Click" ToolTip="Show Play Queue (Q)" AutomationProperties.Name="Toggle Play Queue">
+                            <Path Data="{StaticResource IconPlaylist}" Fill="#E6FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
                         </Button>
-                        <!-- Play/Pause -->
-                        <Button x:Name="PlayPauseButton" Style="{StaticResource PrimaryPlayButtonStyle}" Margin="16,0,16,0" Click="PlayPauseButton_Click" ToolTip="Play / Pause" AutomationProperties.Name="Play or Pause" VerticalAlignment="Center">
-                            <Grid Width="24" Height="24">
-                                <Path x:Name="PlayIconPath" Data="{StaticResource IconPlay}" Fill="White" Width="22" Height="22" Stretch="Uniform" Margin="3,0,0,0" Opacity="1" RenderTransformOrigin="0.5,0.5">
-                                    <Path.RenderTransform>
-                                        <ScaleTransform ScaleX="1" ScaleY="1"/>
-                                    </Path.RenderTransform>
-                                </Path>
-                                <Path x:Name="PauseIconPath" Data="{StaticResource IconPause}" Fill="White" Width="22" Height="22" Stretch="Uniform" Opacity="0" RenderTransformOrigin="0.5,0.5">
-                                    <Path.RenderTransform>
-                                        <ScaleTransform ScaleX="0.85" ScaleY="0.85"/>
-                                    </Path.RenderTransform>
-                                </Path>
-                            </Grid>
+                        <Button x:Name="ShuffleButton" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="8,0,0,0" Background="#14FFFFFF" Click="ShuffleButton_Click" ToolTip="Shuffle Off (S)" AutomationProperties.Name="Toggle Shuffle">
+                            <Path Data="{StaticResource IconShuffle}" Fill="#66FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
                         </Button>
-                        <!-- Next -->
-                        <Button Style="{StaticResource IconButtonStyle}" Width="44" Height="44" Click="NextButton_Click" ToolTip="Next Track" AutomationProperties.Name="Next Track" VerticalAlignment="Center">
-                            <Path Data="{StaticResource IconNext}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
+                        <Button x:Name="EqualizerButton" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="8,0,0,0" Background="#14FFFFFF" Click="EqualizerButton_Click" ToolTip="Equalizer (E)" AutomationProperties.Name="Equalizer">
+                            <Path Data="{StaticResource IconEqualizer}" Fill="#B3FFFFFF" Width="15" Height="15" Stretch="Uniform"/>
                         </Button>
                     </StackPanel>
 
-                    <!-- Repeat on the far right -->
-                    <Button x:Name="RepeatButton" Grid.Column="4" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Click="RepeatButton_Click" ToolTip="Repeat Off" AutomationProperties.Name="Toggle Repeat" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconRepeat}" Fill="#66FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
-                    </Button>
-                </Grid>
-
-                <!-- Row 6: Bottom Toolbar (Equalizer on Left, Volume Center, Lyrics Toggle on Right) -->
-                <Grid x:Name="BottomToolbarPanel" Grid.Row="6" Margin="0,20,0,0" VerticalAlignment="Bottom">
-                    <Button x:Name="EqualizerButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Left" Click="EqualizerButton_Click" ToolTip="Equalizer" AutomationProperties.Name="Equalizer">
-                        <Path Data="{StaticResource IconEqualizer}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
-                    </Button>
-
-                    <Button x:Name="VolumeButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Center" Click="VolumeButton_Click" MouseWheel="VolumeButton_MouseWheel" ToolTip="Volume" AutomationProperties.Name="Volume">
-                        <Path x:Name="VolumeIconPath" Data="{StaticResource IconVolumeHigh}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
-                    </Button>
-
-                    <Popup x:Name="VolumePopup"
-                           PlacementTarget="{Binding ElementName=VolumeButton}"
-                           Placement="Top"
-                           VerticalOffset="-8"
-                           StaysOpen="False"
-                           AllowsTransparency="True"
-                           PopupAnimation="None"
-                           helpers:Motion.PopupMotion="True">
-                        <Grid Margin="12">
-                            <Border CornerRadius="{StaticResource RadiusPopup}" Background="{StaticResource SurfaceBrush}" IsHitTestVisible="False">
-                                <Border.CacheMode>
-                                    <BitmapCache/>
-                                </Border.CacheMode>
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="18" Color="Black" Opacity="0.5" ShadowDepth="4" Direction="270"/>
-                                </Border.Effect>
-                            </Border>
-                            <Border Background="{StaticResource SurfaceElevatedBrush}"
-                                    BorderBrush="{StaticResource OutlineBrush}"
-                                    BorderThickness="1"
-                                    CornerRadius="{StaticResource RadiusPopup}"
-                                    Padding="10,8"
-                                    MouseWheel="VolumeButton_MouseWheel">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button x:Name="VolumeMuteButton" Style="{StaticResource IconButtonStyle}" Width="30" Height="30" Click="VolumeMuteButton_Click" ToolTip="Mute (M)" AutomationProperties.Name="Toggle Mute">
-                                        <Path x:Name="VolumePopupIconPath" Data="{StaticResource IconVolumeHigh}" Fill="White" Width="16" Height="16" Stretch="Uniform"/>
-                                    </Button>
-                                    <Slider x:Name="VolumeSlider"
-                                            Style="{StaticResource DarkHorizontalSliderStyle}"
-                                            Width="140"
-                                            Margin="8,0"
-                                            SmallChange="0.05"
-                                            LargeChange="0.1"
-                                            ValueChanged="VolumeSlider_ValueChanged"/>
-                                    <TextBlock x:Name="VolumePercentText"
-                                               Text="100%"
-                                               Foreground="{StaticResource TextSecondaryBrush}"
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
-                                               Width="38"
-                                               TextAlignment="Right"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </Popup>
-
-                    <Button x:Name="LyricsToggleButton" Style="{StaticResource IconButtonStyle}" Width="38" Height="38" HorizontalAlignment="Right" Click="LyricsToggleButton_Click" ToolTip="Toggle Lyrics" AutomationProperties.Name="Toggle Lyrics">
-                        <Path Data="{StaticResource IconLyrics}" Fill="#B3FFFFFF" Width="18" Height="18" Stretch="Uniform"/>
-                    </Button>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Background="#14FFFFFF" Click="FavoriteButton_Click" ToolTip="Favorite" AutomationProperties.Name="Toggle Favorite">
+                            <Path x:Name="FavoriteStarPath" Data="{StaticResource IconStarOutline}" Fill="Transparent" Stroke="White" StrokeThickness="1.5" Width="16" Height="16" Stretch="Uniform"/>
+                        </Button>
+                        <Button x:Name="LyricsToggleButton" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="8,0,0,0" Background="#14FFFFFF" Click="LyricsToggleButton_Click" ToolTip="Toggle Lyrics (L)" AutomationProperties.Name="Toggle Lyrics">
+                            <Path Data="{StaticResource IconLyrics}" Fill="#B3FFFFFF" Width="15" Height="15" Stretch="Uniform"/>
+                        </Button>
+                        <Button x:Name="RepeatButton" Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="8,0,0,0" Background="#14FFFFFF" Click="RepeatButton_Click" ToolTip="Repeat Off (R)" AutomationProperties.Name="Toggle Repeat">
+                            <Path Data="{StaticResource IconRepeat}" Fill="#66FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
+                        </Button>
+                        <Button Style="{StaticResource IconButtonStyle}" Width="36" Height="36" Margin="8,0,0,0" Background="#1AFFFFFF" Click="OptionsButton_Click" ToolTip="More Options" AutomationProperties.Name="More Options">
+                            <Path Data="{StaticResource IconHamburger}" Stroke="#E6FFFFFF" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="15" Height="15" Stretch="Uniform"/>
+                        </Button>
+                    </StackPanel>
                 </Grid>
 
                 <!-- Brief Volume HUD Pill -->
                 <Border x:Name="VolumeHudBorder"
-                        Grid.Row="0" Grid.RowSpan="7"
+                        Grid.Row="0" Grid.RowSpan="8"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Bottom"
                         Margin="0,0,0,54"
@@ -570,7 +511,7 @@
 
                 <!-- Toast / Snackbar (bottom of player column) -->
                 <Border x:Name="ToastBorder"
-                        Grid.Row="0" Grid.RowSpan="7"
+                        Grid.Row="0" Grid.RowSpan="8"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Bottom"
                         Margin="0,0,0,58"
@@ -590,7 +531,7 @@
                 </Border>
 
                 <!-- Mini Equalizer Dialog Overlay Panel (Semi-transparent floating border restricted to Column 1) -->
-                <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="7" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
+                <Border x:Name="EqDialogOverlay" Grid.Row="0" Grid.RowSpan="8" Background="Transparent" Visibility="Collapsed" MouseLeftButtonDown="EqOverlay_MouseLeftButtonDown" Panel.ZIndex="1000">
                     <Border x:Name="EqCardBorder" Width="320" Background="{StaticResource SurfaceElevatedBrush}" CornerRadius="16" BorderBrush="{StaticResource OutlineBrush}" BorderThickness="1" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="24" MouseLeftButtonDown="EqBorder_MouseLeftButtonDown" RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
                             <ScaleTransform ScaleX="1" ScaleY="1"/>
@@ -645,10 +586,10 @@
             </Grid>
 
             <!-- ================= RIGHT COLUMN: LYRICS ================= -->
-            <Grid Grid.Column="2" ClipToBounds="True">
-                <Grid x:Name="LyricsPane" Margin="0,12,24,24">
+            <Border Grid.Column="2" Background="#28000000" BorderBrush="#14FFFFFF" BorderThickness="1,0,0,0" ClipToBounds="True">
+                <Grid x:Name="LyricsPane" Margin="18,14,18,18" Opacity="0">
                     <Grid.RenderTransform>
-                        <TranslateTransform X="-400"/>
+                        <TranslateTransform X="24"/>
                     </Grid.RenderTransform>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
@@ -692,9 +633,9 @@
                         <Path Data="{StaticResource IconPencil}" Fill="#B3FFFFFF" Width="16" Height="16" Stretch="Uniform"/>
                     </Button>
                 </Grid>
-            </Grid>
+                </Grid>
+            </Border>
         </Grid>
-    </Grid>
         <!-- Full-Window Drag-and-Drop Overlay -->
         <Border x:Name="DragDropOverlay"
                 Background="#D912131A"

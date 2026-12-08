@@ -21,15 +21,18 @@ namespace AmberolWpf.Helpers
 
         public static bool IsWindows11OrGreater()
         {
+            // Use the AllowsTransparency + 12px RectangleGeometry-clipped shell by default on both
+            // Windows 10 and Windows 11 so 12px rounded corners and soft shadows match GNOME Amberol
+            // reliably across all GPU/DWM configurations. Opt-in to native DWM shell via env var.
             if (string.Equals(
-                Environment.GetEnvironmentVariable("AMBEROL_FORCE_WIN10_SHELL"),
+                Environment.GetEnvironmentVariable("AMBEROL_NATIVE_WIN11_SHELL"),
                 "1",
                 StringComparison.Ordinal))
             {
-                return false;
+                return Environment.OSVersion.Version.Build >= 22000;
             }
 
-            return Environment.OSVersion.Version.Build >= 22000;
+            return false;
         }
 
         public static void EnableWin11RoundedCorners(IntPtr hwnd)
