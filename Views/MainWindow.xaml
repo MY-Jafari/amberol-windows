@@ -5,7 +5,7 @@
         xmlns:controls="clr-namespace:AmberolWpf.Controls"
         Title="Amberol"
         FontFamily="{StaticResource AmberolFontFamily}"
-        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextFormattingMode="Ideal"
         WindowStyle="None"
         WindowStartupLocation="Manual"
         UseLayoutRounding="True"
@@ -97,7 +97,7 @@
                         <TranslateTransform X="-24"/>
                     </Grid.RenderTransform>
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="40"/>       <!-- Spacing / Title Drag -->
+                    <RowDefinition Height="12"/>       <!-- Spacing / Title Drag -->
                     <RowDefinition Height="Auto"/>     <!-- Open Folder button -->
                     <RowDefinition Height="Auto"/>     <!-- Playlists Section -->
                     <RowDefinition Height="Auto"/>     <!-- Play Queue Header -->
@@ -135,7 +135,7 @@
                         </Button>
                     </Grid>
                     
-                    <ListBox x:Name="PlaylistsListBox" Grid.Row="1" Background="Transparent" BorderThickness="0" SelectionChanged="PlaylistsListBox_SelectionChanged"
+                    <ListBox x:Name="PlaylistsListBox" Grid.Row="1" MaxHeight="104" Background="Transparent" BorderThickness="0" SelectionChanged="PlaylistsListBox_SelectionChanged"
                              MouseRightButtonUp="PlaylistsListBox_MouseRightButtonUp"
                              ItemContainerStyle="{StaticResource AmberolListBoxItemStyle}"
                              helpers:Motion.SmoothScroll="True"
@@ -372,7 +372,7 @@
 
                     <TextBlock x:Name="CurrentTimeText" Grid.Column="0" Text="0:00" Foreground="#CCFFFFFF" FontSize="11.5" FontWeight="SemiBold"/>
 
-                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#12FFFFFF" CornerRadius="999" Padding="8,2" BorderBrush="#14FFFFFF" BorderThickness="1">
+                    <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#12FFFFFF" CornerRadius="10" Padding="8,2" BorderBrush="#14FFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconMusicNote}" Fill="#99FFFFFF" Width="9" Height="9" Stretch="Uniform" VerticalAlignment="Center"/>
                             <TextBlock x:Name="QualityBadgeText" Text="Lossless" Foreground="#99FFFFFF" FontSize="9" FontWeight="Bold" Margin="4,0,0,0" VerticalAlignment="Center"/>
@@ -484,7 +484,7 @@
                         VerticalAlignment="Bottom"
                         Margin="0,0,0,54"
                         Padding="14,7"
-                        CornerRadius="999"
+                        CornerRadius="18"
                         Background="{StaticResource SurfaceElevatedBrush}"
                         BorderBrush="{StaticResource OutlineBrush}"
                         BorderThickness="1"
@@ -617,7 +617,7 @@
                         <Path Data="{StaticResource IconRemove}" Fill="#B3FFFFFF" Width="14" Height="14" Stretch="Uniform"/>
                     </Button>
 
-                    <Border Grid.Column="1" HorizontalAlignment="Center" Background="#26FFFFFF" CornerRadius="999" Padding="12,4" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                    <Border Grid.Column="1" HorizontalAlignment="Center" Background="#26FFFFFF" CornerRadius="16" Padding="12,4" BorderBrush="#1CFFFFFF" BorderThickness="1">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Style="{StaticResource IconButtonStyle}" Width="24" Height="24" Click="SpeedDecrease_Click" ToolTip="Slow Down" AutomationProperties.Name="Decrease Playback Speed">
                                 <Path Data="{StaticResource IconMinus}" Fill="White" Width="10" Height="10" Stretch="Uniform"/>

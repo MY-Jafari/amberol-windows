@@ -4,7 +4,7 @@
                     xmlns:helpers="clr-namespace:AmberolWpf.Helpers">
 
     <!-- ==================== TYPOGRAPHY ==================== -->
-    <FontFamily x:Key="AmberolFontFamily">pack://application:,,,/font/#Google Sans, Segoe UI</FontFamily>
+    <FontFamily x:Key="AmberolFontFamily">Segoe UI Variable Text, Segoe UI</FontFamily>
 
     <!-- ==================== DESIGN TOKENS: RADII ==================== -->
     <CornerRadius x:Key="RadiusWindow">12</CornerRadius>
@@ -14,7 +14,7 @@
     <CornerRadius x:Key="RadiusPopup">12</CornerRadius>
     <CornerRadius x:Key="RadiusInput">10</CornerRadius>
     <CornerRadius x:Key="RadiusEqCard">16</CornerRadius>
-    <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">18</CornerRadius>
 
     <!-- ==================== DESIGN TOKENS: SPACING ==================== -->
     <sys:Double x:Key="SpaceXS">4</sys:Double>
@@ -41,12 +41,12 @@
     <!-- ==================== IMPLICIT TYPOGRAPHY & BASE STYLES ==================== -->
     <Style TargetType="{x:Type TextBlock}">
         <Setter Property="FontFamily" Value="{StaticResource AmberolFontFamily}"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <Style TargetType="{x:Type Control}">
         <Setter Property="FontFamily" Value="{StaticResource AmberolFontFamily}"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <Style x:Key="TitleTextStyle" TargetType="{x:Type TextBlock}">
@@ -54,21 +54,21 @@
         <Setter Property="FontSize" Value="19.5"/>
         <Setter Property="FontWeight" Value="Bold"/>
         <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <Style x:Key="SubtitleTextStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontFamily" Value="{StaticResource AmberolFontFamily}"/>
         <Setter Property="FontSize" Value="13"/>
         <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <Style x:Key="CaptionTextStyle" TargetType="{x:Type TextBlock}">
         <Setter Property="FontFamily" Value="{StaticResource AmberolFontFamily}"/>
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <Style x:Key="SectionHeaderTextStyle" TargetType="{x:Type TextBlock}">
@@ -76,7 +76,7 @@
         <Setter Property="FontSize" Value="10.5"/>
         <Setter Property="FontWeight" Value="Bold"/>
         <Setter Property="Foreground" Value="#99FFFFFF"/>
-        <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
     </Style>
 
     <!-- ==================== KEYBOARD FOCUS VISUALS ==================== -->
@@ -100,7 +100,7 @@
                 <ControlTemplate>
                     <Border BorderBrush="{DynamicResource AccentBrush}"
                             BorderThickness="1.5"
-                            CornerRadius="999"
+                            CornerRadius="32"
                             Margin="-2"
                             SnapsToDevicePixels="True"/>
                 </ControlTemplate>
@@ -256,6 +256,18 @@
         </Setter>
     </Style>
 
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="{x:Type Separator}">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="Margin" Value="8,4"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="{x:Type Separator}">
+                    <Rectangle Fill="{StaticResource SubtleOutlineBrush}" Height="1" SnapsToDevicePixels="True"/>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style TargetType="{x:Type Separator}">
         <Setter Property="Height" Value="1"/>
         <Setter Property="Margin" Value="8,4"/>
@@ -374,7 +386,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="999"
+                            CornerRadius="32"
                             Padding="{TemplateBinding Padding}"
                             RenderTransformOrigin="0.5,0.5">
                         <Border.RenderTransform>
@@ -739,10 +751,8 @@
                                         <ControlTemplate TargetType="Thumb">
                                             <Ellipse x:Name="ThumbEllipse"
                                                      Fill="White"
-                                                     Width="12"
-                                                     Height="12"
-                                                     Stroke="#FF1C1D24"
-                                                     StrokeThickness="1.5"
+                                                     Width="14"
+                                                     Height="14"
                                                      RenderTransformOrigin="0.5,0.5">
                                                 <Ellipse.RenderTransform>
                                                     <ScaleTransform ScaleX="1" ScaleY="1"/>
@@ -813,10 +823,8 @@
                                         <ControlTemplate TargetType="Thumb">
                                             <Ellipse x:Name="ThumbEllipse"
                                                      Fill="White"
-                                                     Width="12"
-                                                     Height="12"
-                                                     Stroke="#FF1C1D24"
-                                                     StrokeThickness="1.5"
+                                                     Width="14"
+                                                     Height="14"
                                                      RenderTransformOrigin="0.5,0.5">
                                                 <Ellipse.RenderTransform>
                                                     <ScaleTransform ScaleX="1" ScaleY="1"/>

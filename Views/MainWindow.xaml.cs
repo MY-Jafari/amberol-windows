@@ -2520,8 +2520,8 @@ namespace AmberolWpf.Views
             _isLyricsPaneOpen = lyricsOpen;
 
             int generation = ++_panelAnimGeneration;
-            TimeSpan queueDur = queueOpen ? Motion.EnterDuration : Motion.ExitDuration;
-            TimeSpan lyricsDur = lyricsOpen ? Motion.EnterDuration : Motion.ExitDuration;
+            TimeSpan queueDur = queueOpen ? Motion.Duration(160) : Motion.Duration(110);
+            TimeSpan lyricsDur = lyricsOpen ? Motion.Duration(160) : Motion.Duration(110);
 
             double targetContentWidth = ColumnWidth + (queueOpen ? ColumnWidth : 0) + (lyricsOpen ? ColumnWidth : 0);
             double targetWindowWidth = targetContentWidth + _shellPad * 2;
