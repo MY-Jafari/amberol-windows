@@ -41,6 +41,12 @@ namespace AmberolWpf.Views
         private bool _isQueuePaneOpen = false;
         private bool _isShuffle = false;
         private bool _isRepeat = false;
+        private readonly List<int> _shuffleOrder = new();
+        private int _shufflePos = -1;
+        private List<int>? _pendingShuffleCycle;
+        private int _lookaheadNextIndex = -1;
+        private bool _gaplessEnabled = true;
+        private double _crossfadeSeconds = 0.0;
 
         // Equalizer gain values (10 bands)
         private Slider[] _eqSliders = new Slider[10];
@@ -59,6 +65,7 @@ namespace AmberolWpf.Views
         private int _panelAnimGeneration = 0;
         private bool _coverShowingA = false;
         private bool _backdropShowingA = false;
+        private int _coverLoadGeneration = 0;
 
         private DispatcherTimer? _volumeSaveTimer;
         private DispatcherTimer? _volumeHudTimer;
@@ -80,7 +87,11 @@ namespace AmberolWpf.Views
         private bool _isQueueRefreshing = false;
         private Point _queueDragStartPoint;
         private Track? _draggedQueueTrack;
-        private (List<Track> Queue, List<Track> Browsed, int Index)? _undoClearSnapshot;
+        private (List<Track> Queue, List<Track> Browsed, int Index, int ActivePlaylistId)? _undoClearSnapshot;
+        private bool _suppressPlaylistSelection;
+        private bool _isLibraryScanning;
+        private bool _isDroppingFiles;
+        private int _activeQueuePlaylistId = 9999;
 
         public MainWindow()
         {
@@ -151,10 +162,24 @@ namespace AmberolWpf.Views
             // Setup audio engine event handlers
             AudioEngine.Instance.PositionChanged += AudioEngine_PositionChanged;
             AudioEngine.Instance.PlaybackFinished += AudioEngine_PlaybackFinished;
+            AudioEngine.Instance.TrackTransitioned += AudioEngine_TrackTransitioned;
 
             // Load saved settings & library session
             RestoreSession();
-            InitializePlaylists();
+            InitializePlaylists(refreshBrowsedQueue: false);
+
+            // If the saved sidebar selection differs from the playlist that owned
+            // the restored playback queue, show the selected playlist in the queue
+            // pane while keeping the restored active queue untouched.
+            if (_queue.Count > 0)
+            {
+                var selectedPlaylist = GetSelectedPlaylist();
+                if (selectedPlaylist.Id != _activeQueuePlaylistId)
+                {
+                    RefreshBrowsedQueueFromPlaylist(selectedPlaylist, refreshUi: true);
+                }
+                SyncQueueSelectionToCurrent();
+            }
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -170,6 +195,7 @@ namespace AmberolWpf.Views
             CompositionTarget.Rendering -= OnCompositionTargetRendering;
             AudioEngine.Instance.PositionChanged -= AudioEngine_PositionChanged;
             AudioEngine.Instance.PlaybackFinished -= AudioEngine_PlaybackFinished;
+            AudioEngine.Instance.TrackTransitioned -= AudioEngine_TrackTransitioned;
 
             _sessionSaveTimer?.Stop();
             _toastTimer?.Stop();
@@ -493,12 +519,42 @@ namespace AmberolWpf.Views
             _isRepeat = db.GetSetting("repeat", "false") == "true";
             ApplyShuffleRepeatVisuals();
 
+            // Restore Gapless & Crossfade settings
+            _gaplessEnabled = db.GetSetting("gapless", "true") == "true";
+            if (double.TryParse(db.GetSetting("crossfade_seconds", "0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double crossfadeSec))
+            {
+                _crossfadeSeconds = Math.Clamp(crossfadeSec, 0.0, 12.0);
+            }
+            else
+            {
+                _crossfadeSeconds = 0.0;
+            }
+            AudioEngine.Instance.GaplessEnabled = _gaplessEnabled;
+            AudioEngine.Instance.CrossfadeSeconds = _crossfadeSeconds;
+
             // Restore panel open states (applied in SourceInitialized)
             _restoredQueueOpen = db.GetSetting("queue_open", "false") == "true";
             _restoredLyricsOpen = db.GetSetting("lyrics_open", "false") == "true";
 
+            // Restore the playlist that owned the active queue, when it still exists.
+            _activeQueuePlaylistId = 9999;
+            if (int.TryParse(db.GetSetting("active_queue_playlist_id", "9999"), out int savedActivePlaylistId))
+            {
+                if (savedActivePlaylistId == 2)
+                {
+                    _activeQueuePlaylistId = 2;
+                }
+                else if (savedActivePlaylistId != 9999 &&
+                         db.GetPlaylists().Any(p => p.Id == savedActivePlaylistId && p.CanDelete))
+                {
+                    _activeQueuePlaylistId = savedActivePlaylistId;
+                }
+            }
+
             // Restore saved queue & playback position (paused)
-            double.TryParse(db.GetSetting("last_position_sec", "0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out _restoredPositionSec);
+            double savedPositionSec = 0;
+            double.TryParse(db.GetSetting("last_position_sec", "0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out savedPositionSec);
+            _restoredPositionSec = 0;
             string queueIdsStr = db.GetSetting("queue_track_ids", "");
             var allTracks = db.GetTracks();
             var trackById = allTracks.ToDictionary(t => t.Id);
@@ -532,7 +588,7 @@ namespace AmberolWpf.Views
                         int index = _queue.FindIndex(t => t.Id == lastTrackId);
                         if (index < 0) index = 0;
                         SelectTrack(index, playImmediately: false);
-                        ApplyRestoredPositionVisuals(_queue[index]);
+                        ApplyRestoredPosition(_queue[index], savedPositionSec);
                     }
                 }
                 else
@@ -542,8 +598,8 @@ namespace AmberolWpf.Views
             }
             else
             {
-                string lastScannedFolder = db.GetSetting("last_scanned_folder", "");
-                if (!string.IsNullOrEmpty(lastScannedFolder) && Directory.Exists(lastScannedFolder))
+                var folders = LibraryService.GetFolders();
+                if (folders.Count > 0 && db.GetTracks().Count > 0)
                 {
                     LoadTracksFromCache();
                     if (int.TryParse(db.GetSetting("last_track_id", "0"), out int lastTrackId) && lastTrackId > 0)
@@ -552,7 +608,7 @@ namespace AmberolWpf.Views
                         if (index >= 0)
                         {
                             SelectTrack(index, playImmediately: false);
-                            ApplyRestoredPositionVisuals(_queue[index]);
+                            ApplyRestoredPosition(_queue[index], savedPositionSec);
                         }
                     }
                 }
@@ -561,6 +617,12 @@ namespace AmberolWpf.Views
                     ShowWelcomeScreen();
                 }
             }
+
+            // An empty restored queue cannot be owned by a real playlist.
+            if (_queue.Count == 0)
+            {
+                _activeQueuePlaylistId = 9999;
+            }
         }
 
         private void LoadTracksFromCache()
@@ -568,6 +630,7 @@ namespace AmberolWpf.Views
             var tracks = Database.Instance.GetTracks();
             if (tracks.Count > 0)
             {
+                // (metadata cache migration)
                 bool dirty = false;
                 foreach (var track in tracks)
                 {
@@ -589,6 +652,7 @@ namespace AmberolWpf.Views
                     Database.Instance.SaveTracks(tracks);
                 }
 
+                _activeQueuePlaylistId = 9999;
                 _queue = tracks;
                 _currentTrackIndex = 0;
 
@@ -600,12 +664,15 @@ namespace AmberolWpf.Views
                 PlaybackControlsPanel.Visibility = Visibility.Visible;
                 BottomToolbarPanel.Visibility = Visibility.Visible;
 
-                // Force full garbage collection after database restoration/migration
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-                GC.Collect();
+                _browsedQueue = new List<Track>(_queue);
+                RefreshQueueListUi();
+                if (!_isShuffle) ResetShuffleOrder();
 
                 SelectTrack(0, playImmediately: false);
+            }
+            else
+            {
+                ShowWelcomeScreen();
             }
         }
 
@@ -774,31 +841,230 @@ namespace AmberolWpf.Views
 
         #region Folder Scanning (TagLibSharp Integration)
 
-        private void ScanFolder_Click(object sender, RoutedEventArgs e)
+        private async void ScanFolder_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog
             {
-                Title = "Select Music Directory"
+                Title = "Add Music Folders",
+                Multiselect = true
             };
 
             if (dialog.ShowDialog() == true)
             {
-                string path = dialog.FolderName;
-                if (!string.IsNullOrEmpty(path) && Directory.Exists(path))
-                {
-                    ScanAndCacheFolder(path);
-                }
+                var picked = dialog.FolderNames?.Length > 0
+                    ? dialog.FolderNames.ToList()
+                    : new List<string> { dialog.FolderName };
+                await AddLibraryFoldersAsync(picked);
             }
         }
 
-        private void ApplyRestoredPositionVisuals(Track track)
+        private async System.Threading.Tasks.Task AddLibraryFoldersAsync(IEnumerable<string> folders)
         {
-            if (_restoredPositionSec > 0 && track.Duration > 0 && _restoredPositionSec < track.Duration)
+            if (_isLibraryScanning || _isDroppingFiles)
             {
+                ShowToast(_isDroppingFiles ? "File import is in progress" : "A library scan is already in progress");
+                return;
+            }
+
+            var normalized = folders
+                .Select(LibraryService.NormalizeFolder)
+                .Where(f => !string.IsNullOrEmpty(f))
+                .Select(f => f!)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (normalized.Count == 0) return;
+
+            var existingFolders = LibraryService.GetFolders();
+            var added = LibraryService.AddFolders(normalized);
+            await ScanLibraryAsync(showSummary: false, scanAllFolders: true);
+            if (added.Count == 0)
+            {
+                ShowToast(existingFolders.Count > 0 ? "Folder already in library — refreshed" : "Folder already in library");
+            }
+        }
+
+        private void ManageFolders_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = CreateStyledDialogWindow("Library Folders", 460, null, out var grid);
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var header = new TextBlock
+            {
+                Text = "Music Folders",
+                Foreground = (Brush)FindResource("TextPrimaryBrush"),
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            Grid.SetRow(header, 0);
+            grid.Children.Add(header);
+
+            var hint = new TextBlock
+            {
+                Text = "Songs from all folders are combined into one library. Removing a folder removes its songs from the library (playlists are kept).",
+                Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid.SetRow(hint, 1);
+            grid.Children.Add(hint);
+
+            var listPanel = new StackPanel();
+            var scroll = new ScrollViewer
+            {
+                MaxHeight = 220,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = listPanel,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            Grid.SetRow(scroll, 2);
+            grid.Children.Add(scroll);
+
+            void RebuildFolderRows()
+            {
+                listPanel.Children.Clear();
+                var folders = LibraryService.GetFolders();
+                if (folders.Count == 0)
+                {
+                    listPanel.Children.Add(new TextBlock
+                    {
+                        Text = "No folders added yet.",
+                        Foreground = (Brush)FindResource("TextSecondaryBrush"),
+                        FontSize = 12.5,
+                        Margin = new Thickness(2, 8, 2, 8)
+                    });
+                    return;
+                }
+
+                foreach (var folder in folders)
+                {
+                    var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var pathText = new TextBlock
+                    {
+                        Text = Directory.Exists(folder) ? folder : folder + "  (not found)",
+                        Foreground = Directory.Exists(folder)
+                            ? (Brush)FindResource("TextPrimaryBrush")
+                            : (Brush)FindResource("TextSecondaryBrush"),
+                        FontSize = 12,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 8, 0),
+                        ToolTip = folder
+                    };
+                    Grid.SetColumn(pathText, 0);
+                    row.Children.Add(pathText);
+
+                    var removeBtn = new Button
+                    {
+                        Content = "Remove",
+                        Style = (Style)FindResource("TextButtonStyle"),
+                        Height = 26,
+                        Padding = new Thickness(10, 0, 10, 0),
+                        Tag = folder
+                    };
+                    removeBtn.Click += (s, ev) =>
+                    {
+                        if (s is Button b && b.Tag is string targetFolder)
+                        {
+                            RemoveLibraryFolder(targetFolder);
+                            RebuildFolderRows();
+                        }
+                    };
+                    Grid.SetColumn(removeBtn, 1);
+                    row.Children.Add(removeBtn);
+
+                    listPanel.Children.Add(row);
+                }
+            }
+
+            RebuildFolderRows();
+
+            var buttonGrid = new Grid();
+            buttonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            buttonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            buttonGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var addBtn = new Button
+            {
+                Content = "Add Folder...",
+                Style = (Style)FindResource("AccentTextButtonStyle"),
+                Height = 36,
+                Padding = new Thickness(14, 0, 14, 0)
+            };
+            addBtn.Click += (s, ev) =>
+            {
+                dialog.DialogResult = true;
+                dialog.Close();
+            };
+            Grid.SetColumn(addBtn, 0);
+            buttonGrid.Children.Add(addBtn);
+
+            var closeBtn = new Button
+            {
+                Content = "Close",
+                Style = (Style)FindResource("TextButtonStyle"),
+                Height = 36,
+                Padding = new Thickness(14, 0, 14, 0),
+                IsCancel = true
+            };
+            closeBtn.Click += (s, ev) => { dialog.DialogResult = false; dialog.Close(); };
+            Grid.SetColumn(closeBtn, 2);
+            buttonGrid.Children.Add(closeBtn);
+
+            Grid.SetRow(buttonGrid, 3);
+            grid.Children.Add(buttonGrid);
+
+            _isModalDialogOpen = true;
+            bool addRequested;
+            try
+            {
+                addRequested = dialog.ShowDialog() == true;
+                IList<string> pendingFolders = new List<string>();
+                if (addRequested)
+                {
+                    var picker = new Microsoft.Win32.OpenFolderDialog
+                    {
+                        Title = "Add Music Folders",
+                        Multiselect = true
+                    };
+                    if (picker.ShowDialog() == true)
+                    {
+                        pendingFolders = picker.FolderNames?.Length > 0
+                            ? picker.FolderNames
+                            : new[] { picker.FolderName };
+                    }
+                }
+                if (pendingFolders.Count > 0)
+                {
+                    // Close modal state first, then scan on the UI thread.
+                    _isModalDialogOpen = false;
+                    _ = AddLibraryFoldersAsync(pendingFolders);
+                }
+            }
+            finally
+            {
+                _isModalDialogOpen = false;
+            }
+        }
+
+        private void ApplyRestoredPosition(Track track, double savedPositionSec)
+        {
+            _restoredPositionSec = 0;
+            if (savedPositionSec > 0 && track.Duration > 0 && savedPositionSec < track.Duration)
+            {
+                _restoredPositionSec = savedPositionSec;
                 WaveformBar.DurationSeconds = track.Duration;
-                WaveformBar.Progress = _restoredPositionSec / track.Duration;
-                CurrentTimeText.Text = FormatTime(_restoredPositionSec);
-                RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, track.Duration - _restoredPositionSec));
+                WaveformBar.Progress = savedPositionSec / track.Duration;
+                CurrentTimeText.Text = FormatTime(savedPositionSec);
+                RemainingTimeText.Text = "-" + FormatTime(Math.Max(0, track.Duration - savedPositionSec));
             }
         }
 
@@ -819,6 +1085,8 @@ namespace AmberolWpf.Views
                 db.SetSetting("queue_open", _isQueuePaneOpen ? "true" : "false");
                 db.SetSetting("lyrics_open", _isLyricsPaneOpen ? "true" : "false");
                 db.SetSetting("replaygain_mode", AudioEngine.Instance.ReplayGainMode.ToString());
+                db.SetSetting("active_queue_playlist_id", _activeQueuePlaylistId.ToString());
+                db.SetSetting("selected_playlist_id", GetSelectedPlaylist().Id.ToString());
             }
             catch { }
         }
@@ -901,17 +1169,154 @@ namespace AmberolWpf.Views
             }
         }
 
+        private Track? CreateTrackFromFile(string file, int id, long addedAt, out string? error)
+        {
+            try
+            {
+                using var tagFile = AudioTagReader.CreateTagFile(file);
+                string title = string.IsNullOrEmpty(tagFile.Tag.Title)
+                    ? Path.GetFileNameWithoutExtension(file)
+                    : tagFile.Tag.Title;
+                string artist = string.IsNullOrEmpty(tagFile.Tag.FirstPerformer)
+                    ? "Unknown Artist"
+                    : tagFile.Tag.FirstPerformer;
+                string album = string.IsNullOrEmpty(tagFile.Tag.Album)
+                    ? "Unknown Album"
+                    : tagFile.Tag.Album;
+                double duration = tagFile.Properties.Duration.TotalSeconds;
+
+                string? cachedCoverPath = null;
+                if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
+                {
+                    cachedCoverPath = SaveThumbnail(tagFile.Tag.Pictures[0].Data.Data, file);
+                }
+
+                var fileInfo = new FileInfo(file);
+                error = null;
+                return new Track
+                {
+                    Id = id,
+                    Path = file,
+                    FileName = Path.GetFileName(file),
+                    Title = title,
+                    Artist = artist,
+                    Album = album,
+                    Duration = duration,
+                    CoverArt = cachedCoverPath,
+                    SizeBytes = fileInfo.Length,
+                    ModifiedAt = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds(),
+                    AddedAt = addedAt
+                };
+            }
+            catch (Exception tagEx)
+            {
+                // Broken tag boxes can stop TagLib from parsing metadata; if the audio
+                // itself is decodable, still include it with filename-based metadata.
+                try
+                {
+                    using var probe = new AudioFileReaderWrapper(file);
+                    double duration = probe.TotalTime.TotalSeconds;
+                    if (duration <= 0)
+                    {
+                        throw new InvalidDataException("Audio file has no readable duration.");
+                    }
+
+                    var fileInfo = new FileInfo(file);
+                    error = null;
+                    return new Track
+                    {
+                        Id = id,
+                        Path = file,
+                        FileName = Path.GetFileName(file),
+                        Title = Path.GetFileNameWithoutExtension(file),
+                        Artist = "Unknown Artist",
+                        Album = "Unknown Album",
+                        Duration = duration,
+                        CoverArt = null,
+                        SizeBytes = fileInfo.Length,
+                        ModifiedAt = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds(),
+                        AddedAt = addedAt
+                    };
+                }
+                catch (Exception audioEx)
+                {
+                    error = $"{tagEx.Message} | {audioEx.Message}";
+                    System.Diagnostics.Debug.WriteLine($"Error scanning file {file}: {error}");
+                    return null;
+                }
+            }
+        }
+
+        private static string PathKey(string path)
+        {
+            try { return Path.GetFullPath(path); }
+            catch { return path; }
+        }
+
+        private static int GetNextTrackId(IEnumerable<Track> tracks, Dictionary<string, int> idMap)
+        {
+            int max = 0;
+            foreach (var track in tracks)
+            {
+                if (track.Id > max) max = track.Id;
+            }
+            foreach (var id in idMap.Values)
+            {
+                if (id > max) max = id;
+            }
+            return max + 1;
+        }
+
+        private static Dictionary<string, int> BuildTrackIdMap(IEnumerable<Track>? existingTracks = null)
+        {
+            var idMap = Database.Instance.GetTrackIdMap();
+            if (existingTracks != null)
+            {
+                foreach (var track in existingTracks)
+                {
+                    if (track.Id > 0 && !string.IsNullOrWhiteSpace(track.Path))
+                    {
+                        idMap[PathKey(track.Path)] = track.Id;
+                    }
+                }
+            }
+            return idMap;
+        }
+
         private async System.Threading.Tasks.Task ProcessDroppedItemsAsync(string[] paths)
         {
-            ScanProgressBar.Visibility = Visibility.Visible;
-            int nextId = (_queue.Count > 0) ? (_queue.Max(t => t.Id) + 1) : 1;
-            bool wasQueueEmpty = _queue.Count == 0;
+            if (_isLibraryScanning || _isDroppingFiles)
+            {
+                ShowToast(_isLibraryScanning ? "A library scan is already in progress" : "Files are already being imported");
+                return;
+            }
 
-            var newTracks = await System.Threading.Tasks.Task.Run(() =>
+            _isDroppingFiles = true;
+            ScanProgressBar.Visibility = Visibility.Visible;
+            try
+            {
+            var existingLibrary = Database.Instance.GetTracks();
+            var existingPaths = new HashSet<string>(existingLibrary.Select(t => PathKey(t.Path)), StringComparer.OrdinalIgnoreCase);
+            var idMap = BuildTrackIdMap(existingLibrary);
+            int nextId = GetNextTrackId(existingLibrary, idMap);
+            foreach (var queued in _queue)
+            {
+                if (queued.Id >= nextId) nextId = queued.Id + 1;
+                if (!string.IsNullOrWhiteSpace(queued.Path) && !idMap.ContainsKey(PathKey(queued.Path)))
+                {
+                    idMap[PathKey(queued.Path)] = queued.Id;
+                }
+            }
+            bool wasQueueEmpty = _queue.Count == 0;
+            var queuePaths = new HashSet<string>(_queue.Select(t => PathKey(t.Path)), StringComparer.OrdinalIgnoreCase);
+
+            var (newTracks, failedFiles, skippedDuplicates) = await System.Threading.Tasks.Task.Run(() =>
             {
                 var result = new List<Track>();
-                var extensions = new[] { ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma" };
+                var failed = new List<string>();
                 var filesToProcess = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int duplicateCount = 0;
 
                 foreach (var path in paths)
                 {
@@ -919,76 +1324,98 @@ namespace AmberolWpf.Views
                     {
                         try
                         {
-                            var dirFiles = Directory.GetFiles(path, "*.*", SearchOption.AllDirectories)
-                                .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()));
-                            filesToProcess.AddRange(dirFiles);
+                            foreach (var dirFile in Directory.GetFiles(path, "*.*", SearchOption.AllDirectories)
+                                         .Where(AudioTagReader.IsSupportedExtension))
+                            {
+                                string key = PathKey(dirFile);
+                                if (existingPaths.Contains(key) || queuePaths.Contains(key))
+                                {
+                                    duplicateCount++;
+                                    continue;
+                                }
+                                if (seen.Add(key)) filesToProcess.Add(dirFile);
+                            }
                         }
                         catch { }
                     }
-                    else if (File.Exists(path) && extensions.Contains(Path.GetExtension(path).ToLowerInvariant()))
+                    else if (File.Exists(path) && AudioTagReader.IsSupportedExtension(path))
                     {
-                        filesToProcess.Add(path);
+                        string key = PathKey(path);
+                        if (existingPaths.Contains(key) || queuePaths.Contains(key))
+                        {
+                            duplicateCount++;
+                            continue;
+                        }
+                        if (seen.Add(key)) filesToProcess.Add(path);
                     }
                 }
 
                 int idCounter = nextId;
+                long addedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 foreach (var file in filesToProcess)
                 {
-                    try
+                    string key = PathKey(file);
+                    int id;
+                    if (!idMap.TryGetValue(key, out id) || id <= 0)
                     {
-                        using var tagFile = TagLib.File.Create(file);
-                        string title = string.IsNullOrEmpty(tagFile.Tag.Title)
-                            ? Path.GetFileNameWithoutExtension(file)
-                            : tagFile.Tag.Title;
-                        string artist = string.IsNullOrEmpty(tagFile.Tag.FirstPerformer)
-                            ? "Unknown Artist"
-                            : tagFile.Tag.FirstPerformer;
-                        string album = string.IsNullOrEmpty(tagFile.Tag.Album)
-                            ? "Unknown Album"
-                            : tagFile.Tag.Album;
-                        double duration = tagFile.Properties.Duration.TotalSeconds;
-
-                        string? cachedCoverPath = null;
-                        if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
-                        {
-                            cachedCoverPath = SaveThumbnail(tagFile.Tag.Pictures[0].Data.Data, file);
-                        }
-
-                        var fileInfo = new FileInfo(file);
-                        result.Add(new Track
-                        {
-                            Id = idCounter++,
-                            Path = file,
-                            FileName = Path.GetFileName(file),
-                            Title = title,
-                            Artist = artist,
-                            Album = album,
-                            Duration = duration,
-                            CoverArt = cachedCoverPath,
-                            SizeBytes = fileInfo.Length,
-                            ModifiedAt = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds(),
-                            AddedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
-                        });
+                        id = idCounter++;
+                        idMap[key] = id;
                     }
-                    catch { }
+
+                    var track = CreateTrackFromFile(file, id, addedAt, out _);
+                    if (track != null)
+                    {
+                        result.Add(track);
+                    }
+                    else
+                    {
+                        failed.Add(Path.GetFileName(file));
+                    }
                 }
 
-                return result;
+                return (result, failed, duplicateCount);
             });
 
             ScanProgressBar.Visibility = Visibility.Collapsed;
 
             if (newTracks.Count == 0)
             {
-                ShowToast("No supported audio files found");
+                ShowToast(failedFiles.Count > 0
+                    ? $"{failedFiles.Count} file(s) could not be read"
+                    : skippedDuplicates > 0 ? "File(s) already in the library" : "No supported audio files found");
                 return;
             }
 
-            _queue.AddRange(newTracks);
-            Database.Instance.SaveTracks(_queue);
-            InitializePlaylists();
+            Database.Instance.SaveTrackIdMap(idMap);
+            existingLibrary.AddRange(newTracks);
+            Database.Instance.SaveTracks(existingLibrary);
 
-            if (wasQueueEmpty)
+            // Only the All Songs queue absorbs imported tracks; a real playlist's
+            // queue must stay untouched unless the user explicitly adds to it.
+            bool allSongsQueue = _activeQueuePlaylistId == 9999;
+            if (allSongsQueue)
+            {
+                if (wasQueueEmpty)
+                {
+                    _queue = new List<Track>(existingLibrary);
+                }
+                else
+                {
+                    _queue.AddRange(newTracks);
+                }
+            }
+
+            // Keep the All Songs view in sync with imported tracks.
+            var selectedPlaylist = GetSelectedPlaylist();
+            if (selectedPlaylist.Id == 9999)
+            {
+                _browsedQueue = allSongsQueue
+                    ? new List<Track>(_queue)
+                    : new List<Track>(existingLibrary);
+            }
+            RefreshQueueListUi();
+
+            if (wasQueueEmpty && _queue.Count > 0 && allSongsQueue && selectedPlaylist.Id == 9999)
             {
                 WelcomePanel.Visibility = Visibility.Collapsed;
                 AlbumArtBorder.Visibility = Visibility.Visible;
@@ -998,53 +1425,59 @@ namespace AmberolWpf.Views
                 PlaybackControlsPanel.Visibility = Visibility.Visible;
                 BottomToolbarPanel.Visibility = Visibility.Visible;
 
-                _browsedQueue = new List<Track>(_queue);
-                RefreshQueueListUi();
                 SelectTrack(0, playImmediately: true);
             }
             else
             {
-                var selected = PlaylistsListBox.SelectedItem as Playlist;
-                if (selected != null && selected.Id == 9999)
-                {
-                    _browsedQueue = Database.Instance.GetTracks();
-                    RefreshQueueListUi();
-                }
+                UpdateAudioEngineNextTrack();
             }
 
-            ShowToast($"Added {newTracks.Count} track(s) to queue");
+            ShowToast(allSongsQueue
+                ? $"Added {newTracks.Count} track(s) to queue"
+                : $"Added {newTracks.Count} track(s) to library");
+            if (failedFiles.Count > 0)
+            {
+                ShowToast($"{failedFiles.Count} file(s) could not be read");
+            }
+            }
+            finally
+            {
+                _isDroppingFiles = false;
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+            }
         }
+
+        private static string CoverHash(string trackPath) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(trackPath))).Substring(0, 16);
+
+        private string GetCoverCachePath(string trackPath) =>
+            Path.Combine(Database.Instance.CoversDir, CoverHash(trackPath) + "_cover.jpg");
 
         private string SaveThumbnail(byte[] imgData, string trackPath)
         {
             try
             {
-                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(trackPath))).Substring(0, 16);
+                string hash = CoverHash(trackPath);
                 string targetPath = Path.Combine(Database.Instance.CoversDir, $"{hash}.jpg");
+                string coverPath = Path.Combine(Database.Instance.CoversDir, $"{hash}_cover.jpg");
 
-                if (File.Exists(targetPath))
+                if (File.Exists(targetPath) && File.Exists(coverPath))
                 {
                     return targetPath;
                 }
 
-                using (var ms = new MemoryStream(imgData))
+                using var ms = new MemoryStream(imgData);
+                var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                if (decoder.Frames.Count == 0) return null;
+                var frame = decoder.Frames[0];
+
+                if (!File.Exists(targetPath))
                 {
-                    var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                    if (decoder.Frames.Count == 0) return null;
-                    var frame = decoder.Frames[0];
-
-                    double scaleX = 48.0 / frame.PixelWidth;
-                    double scaleY = 48.0 / frame.PixelHeight;
-                    var scale = new ScaleTransform(scaleX, scaleY);
-                    var resized = new TransformedBitmap(frame, scale);
-
-                    var encoder = new JpegBitmapEncoder();
-                    encoder.Frames.Add(BitmapFrame.Create(resized));
-
-                    using (var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write))
-                    {
-                        encoder.Save(fs);
-                    }
+                    SaveResizedJpeg(frame, targetPath, 48.0);
+                }
+                if (!File.Exists(coverPath))
+                {
+                    SaveResizedJpeg(frame, coverPath, 256.0);
                 }
 
                 return targetPath;
@@ -1055,91 +1488,244 @@ namespace AmberolWpf.Views
             }
         }
 
-        private void ScanAndCacheFolder(string folderPath)
+        private static void SaveResizedJpeg(BitmapFrame frame, string targetPath, double pixelWidth)
         {
-            var tracks = new List<Track>();
-            var extensions = new[] { ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma" };
-            
+            double scale = pixelWidth / Math.Max(1, frame.PixelWidth);
+            var transform = new ScaleTransform(scale, scale);
+            var resized = new TransformedBitmap(frame, transform);
+
+            var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+            encoder.Frames.Add(BitmapFrame.Create(resized));
+
+            string tempPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                var files = Directory.GetFiles(folderPath, "*.*", SearchOption.AllDirectories)
-                                     .Where(f => extensions.Contains(Path.GetExtension(f).ToLower()))
-                                     .ToList();
-
-                int id = 1;
-                foreach (string file in files)
+                using (var fs = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None))
                 {
-                    try
+                    encoder.Save(fs);
+                }
+                File.Move(tempPath, targetPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+        }
+
+        private async System.Threading.Tasks.Task ScanLibraryAsync(bool showSummary, bool scanAllFolders = true)
+        {
+            if (_isLibraryScanning || _isDroppingFiles)
+            {
+                if (showSummary)
+                {
+                    ShowToast(_isDroppingFiles ? "File import is in progress" : "A library scan is already in progress");
+                }
+                return;
+            }
+
+            var folders = LibraryService.GetFolders();
+            if (folders.Count == 0)
+            {
+                if (showSummary)
+                {
+                    ShowCustomMessageBox("No folders have been added yet. Use Add Folder to add music folders.", "Refresh Library", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                return;
+            }
+
+            _isLibraryScanning = true;
+            ScanProgressBar.Visibility = Visibility.Visible;
+
+            var existingTracks = Database.Instance.GetTracks();
+            var existingByPath = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in existingTracks)
+            {
+                string key = PathKey(t.Path);
+                if (!existingByPath.ContainsKey(key)) existingByPath[key] = t;
+            }
+            var existingKeys = new HashSet<string>(existingByPath.Keys, StringComparer.OrdinalIgnoreCase);
+            var idMap = BuildTrackIdMap(existingTracks);
+            int nextId = GetNextTrackId(existingTracks, idMap);
+            bool wasQueueEmpty = _queue.Count == 0;
+
+            try
+            {
+                var result = await System.Threading.Tasks.Task.Run(() =>
+                {
+                    var changed = new List<Track>();
+                    var failed = new List<string>();
+                    var missingFolders = new List<string>();
+                    var pruned = new List<Track>();
+                    int added = 0;
+                    int updated = 0;
+
+                    var files = LibraryService.EnumerateAudioFiles(folders, missingFolders);
+                    long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+                    var existingManagedFolders = folders.Where(Directory.Exists).ToList();
+                    foreach (var old in existingTracks)
                     {
-                        using (var tagFile = TagLib.File.Create(file))
+                        bool insideManaged = existingManagedFolders.Any(f => LibraryService.IsPathInsideFolder(old.Path, f));
+                        if (insideManaged)
                         {
-                            string title = tagFile.Tag.Title;
-                            if (string.IsNullOrEmpty(title))
-                            {
-                                title = Path.GetFileNameWithoutExtension(file);
-                            }
-
-                            string artist = tagFile.Tag.FirstPerformer;
-                            if (string.IsNullOrEmpty(artist)) artist = "Unknown Artist";
-
-                            string album = tagFile.Tag.Album;
-                            if (string.IsNullOrEmpty(album)) album = "Unknown Album";
-
-                            double duration = tagFile.Properties.Duration.TotalSeconds;
-
-                            // Cache cover art if exists
-                            string cachedCoverPath = null;
-                            if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
-                            {
-                                var picture = tagFile.Tag.Pictures[0];
-                                byte[] imgData = picture.Data.Data;
-                                cachedCoverPath = SaveThumbnail(imgData, file);
-                            }
-
-                            var fileInfo = new FileInfo(file);
-                            long size = fileInfo.Length;
-                            long modified = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds();
-                            long added = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-                            tracks.Add(new Track
-                            {
-                                Id = id++,
-                                Path = file,
-                                FileName = Path.GetFileName(file),
-                                Title = title,
-                                Artist = artist,
-                                Album = album,
-                                Duration = duration,
-                                CoverArt = cachedCoverPath,
-                                SizeBytes = size,
-                                ModifiedAt = modified,
-                                AddedAt = added
-                            });
+                            bool exists = false;
+                            try { exists = File.Exists(old.Path); } catch { }
+                            if (!exists) pruned.Add(old);
                         }
                     }
-                    catch (Exception ex)
+
+                    foreach (var file in files)
                     {
-                        Console.WriteLine($"Error scanning file {file}: {ex.Message}");
+                        string key = PathKey(file);
+                        existingByPath.TryGetValue(key, out var oldTrack);
+
+                        FileInfo? info = null;
+                        try { info = new FileInfo(file); } catch { }
+                        long modified = info != null && info.Exists
+                            ? new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeSeconds()
+                            : 0;
+                        long size = info != null && info.Exists ? info.Length : -1;
+
+                        if (oldTrack != null && info != null && info.Exists &&
+                            oldTrack.ModifiedAt == modified && oldTrack.SizeBytes == size)
+                        {
+                            // Unchanged file: keep existing cached metadata and stable ID.
+                            if (!idMap.ContainsKey(key)) idMap[key] = oldTrack.Id;
+                            continue;
+                        }
+
+                        int id;
+                        if (oldTrack != null)
+                        {
+                            id = oldTrack.Id;
+                        }
+                        else if (idMap.TryGetValue(key, out int mapped) && mapped > 0)
+                        {
+                            id = mapped;
+                        }
+                        else
+                        {
+                            id = nextId++;
+                            idMap[key] = id;
+                        }
+                        idMap[key] = id;
+
+                        long addedAt = oldTrack != null ? oldTrack.AddedAt : now;
+                        var track = CreateTrackFromFile(file, id, addedAt, out string? error);
+                        if (track != null)
+                        {
+                            track.LastPlayedAt = oldTrack?.LastPlayedAt;
+                            changed.Add(track);
+                            if (oldTrack != null) updated++;
+                            else added++;
+                        }
+                        else
+                        {
+                            failed.Add(Path.GetFileName(file));
+                            Console.WriteLine($"Error scanning file {file}: {error}");
+                        }
+                    }
+
+                    return (changed, added, updated, failed, missingFolders, pruned);
+                });
+
+                // Persist the path -> ID registry even across Clear Cache / rescans.
+                Database.Instance.SaveTrackIdMap(idMap);
+
+                var changedByKey = new Dictionary<string, Track>(StringComparer.OrdinalIgnoreCase);
+                foreach (var track in result.changed)
+                {
+                    changedByKey[PathKey(track.Path)] = track;
+                }
+
+                if (result.pruned.Count > 0)
+                {
+                    var prunedKeys = new HashSet<string>(result.pruned.Select(t => PathKey(t.Path)), StringComparer.OrdinalIgnoreCase);
+                    existingTracks.RemoveAll(t => prunedKeys.Contains(PathKey(t.Path)));
+
+                    Track? currentTrack = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                        ? _queue[_currentTrackIndex]
+                        : null;
+                    bool currentPruned = currentTrack != null && prunedKeys.Contains(PathKey(currentTrack.Path));
+                    bool wasPlaying = AudioEngine.Instance.IsPlaying;
+                    int oldIndex = _currentTrackIndex;
+                    int removedFromQueue = _queue.RemoveAll(t => prunedKeys.Contains(PathKey(t.Path)));
+                    if (_queue.Count == 0) _activeQueuePlaylistId = 9999;
+
+                    if (currentPruned)
+                    {
+                        AudioEngine.Instance.Stop();
+                        _smtcService?.SetPlaybackStatus(false);
+                        _currentTrackIndex = -1;
+                        if (_queue.Count > 0)
+                        {
+                            SelectTrack(Math.Clamp(oldIndex, 0, _queue.Count - 1), playImmediately: wasPlaying);
+                        }
+                        else
+                        {
+                            ShowWelcomeScreen();
+                        }
+                    }
+                    else if (currentTrack != null && removedFromQueue > 0)
+                    {
+                        _currentTrackIndex = _queue.IndexOf(currentTrack);
+                    }
+
+                    ResetShuffleOrder();
+                    if (_isShuffle && _currentTrackIndex >= 0)
+                    {
+                        SyncShuffleOrderWithTrack(_currentTrackIndex);
+                    }
+                    UpdateAudioEngineNextTrack();
+                }
+
+                foreach (var track in result.changed)
+                {
+                    string key = PathKey(track.Path);
+                    int idx = existingTracks.FindIndex(t => PathKey(t.Path).Equals(key, StringComparison.OrdinalIgnoreCase));
+                    if (idx >= 0) existingTracks[idx] = track;
+                    else existingTracks.Add(track);
+                }
+
+                if (result.added > 0 || result.updated > 0 || result.pruned.Count > 0)
+                {
+                    Database.Instance.SaveTracks(existingTracks);
+                }
+
+                var newTracks = result.changed
+                    .Where(t => !existingKeys.Contains(PathKey(t.Path)))
+                    .ToList();
+
+                for (int i = 0; i < _queue.Count; i++)
+                {
+                    if (changedByKey.TryGetValue(PathKey(_queue[i].Path), out var updatedTrack))
+                    {
+                        _queue[i] = updatedTrack;
                     }
                 }
 
-                if (tracks.Count > 0)
+                if (wasQueueEmpty && existingTracks.Count > 0 && _activeQueuePlaylistId == 9999)
                 {
-                    // Cache tracks
-                    Database.Instance.SaveTracks(tracks);
-                    Database.Instance.SetSetting("last_scanned_folder", folderPath);
+                    _queue = new List<Track>(existingTracks);
+                }
+                else if (_activeQueuePlaylistId == 9999 && newTracks.Count > 0)
+                {
+                    var queueKeys = new HashSet<string>(_queue.Select(t => PathKey(t.Path)), StringComparer.OrdinalIgnoreCase);
+                    foreach (var track in newTracks)
+                    {
+                        if (queueKeys.Add(PathKey(track.Path))) _queue.Add(track);
+                    }
+                }
 
-                    _queue = tracks;
-                    _currentTrackIndex = 0;
+                RefreshBrowsedQueueFromPlaylist(GetSelectedPlaylist(), refreshUi: false);
+                RefreshQueueListUi();
 
-                    InitializePlaylists();
-
-                    // Clean up massive allocation garbage from scanning files
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect();
-
-                    // Switch panels
+                // Only auto-start when the All Songs queue was actually populated and
+                // its list is what the user is looking at; never hijack an empty real
+                // playlist queue or start playback hidden behind another playlist view.
+                if (wasQueueEmpty && _queue.Count > 0 && _activeQueuePlaylistId == 9999 &&
+                    GetSelectedPlaylist().Id == 9999)
+                {
                     WelcomePanel.Visibility = Visibility.Collapsed;
                     AlbumArtBorder.Visibility = Visibility.Visible;
                     TrackInfoPanel.Visibility = Visibility.Visible;
@@ -1148,18 +1734,121 @@ namespace AmberolWpf.Views
                     PlaybackControlsPanel.Visibility = Visibility.Visible;
                     BottomToolbarPanel.Visibility = Visibility.Visible;
 
-                    // Play first song
                     SelectTrack(0, playImmediately: true);
+                }
+
+                string summary;
+                if (result.added > 0 || result.updated > 0 || result.pruned.Count > 0)
+                {
+                    summary = $"Library updated: {result.added} new song(s) added";
+                    if (result.updated > 0) summary += $", {result.updated} updated";
+                    if (result.pruned.Count > 0) summary += $", {result.pruned.Count} removed";
+                    summary += ".";
                 }
                 else
                 {
-                    ShowCustomMessageBox("No audio files (.mp3, .wav, .flac, .ogg, .opus, .m4a, .aac, .wma) found in this folder.", "No Media Found", MessageBoxButton.OK, MessageBoxImage.Information);
+                    summary = "No new songs found in the library folders.";
+                }
+
+                if (result.failed.Count > 0)
+                {
+                    summary += $"\n{result.failed.Count} file(s) could not be read.";
+                }
+                if (result.missingFolders.Count > 0)
+                {
+                    summary += $"\n{result.missingFolders.Count} folder(s) were not found.";
+                }
+
+                if (showSummary)
+                {
+                    ShowCustomMessageBox(summary, "Refresh Library", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    if (result.added > 0 || result.updated > 0 || result.pruned.Count > 0) ShowToast(summary.Split('\n')[0]);
+                    if (result.failed.Count > 0) ShowToast($"{result.failed.Count} file(s) could not be read");
                 }
             }
             catch (Exception ex)
             {
-                ShowCustomMessageBox("Failed to scan directory: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                if (showSummary)
+                    ShowCustomMessageBox("Failed to scan library: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                else
+                    ShowToast("Failed to scan library");
             }
+            finally
+            {
+                ScanProgressBar.Visibility = Visibility.Collapsed;
+                _isLibraryScanning = false;
+            }
+        }
+
+        private void RemoveLibraryFolder(string folder)
+        {
+            if (_isLibraryScanning || _isDroppingFiles)
+            {
+                ShowToast(_isDroppingFiles ? "File import is in progress" : "A library scan is already in progress");
+                return;
+            }
+
+            LibraryService.RemoveFolder(folder);
+            var remainingFolders = LibraryService.GetFolders();
+            bool IsRemovedPath(string path)
+            {
+                return LibraryService.IsPathInsideFolder(path, folder) &&
+                       !remainingFolders.Any(f => LibraryService.IsPathInsideFolder(path, f));
+            }
+
+            var tracks = Database.Instance.GetTracks();
+            // Make sure removed paths keep their IDs so re-adding the folder later
+            // reconnects songs to their playlists/Favorites.
+            var trackIdMap = BuildTrackIdMap(tracks);
+            Database.Instance.SaveTrackIdMap(trackIdMap);
+
+            int before = tracks.Count;
+            tracks.RemoveAll(t => IsRemovedPath(t.Path));
+            if (tracks.Count != before)
+            {
+                Database.Instance.SaveTracks(tracks);
+            }
+
+            var currentTrack = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                ? _queue[_currentTrackIndex]
+                : null;
+            int oldIndex = _currentTrackIndex;
+            bool currentRemoved = currentTrack != null && IsRemovedPath(currentTrack.Path);
+            bool wasPlaying = AudioEngine.Instance.IsPlaying;
+
+            int removedFromQueue = _queue.RemoveAll(t => IsRemovedPath(t.Path));
+            if (_queue.Count == 0) _activeQueuePlaylistId = 9999;
+            if (removedFromQueue > 0)
+            {
+                if (currentRemoved)
+                {
+                    AudioEngine.Instance.Stop();
+                    _smtcService?.SetPlaybackStatus(false);
+                    _currentTrackIndex = -1;
+                    if (_queue.Count > 0)
+                    {
+                        SelectTrack(Math.Clamp(oldIndex, 0, _queue.Count - 1), playImmediately: wasPlaying);
+                    }
+                    else
+                    {
+                        ShowWelcomeScreen();
+                    }
+                }
+                else if (currentTrack != null)
+                {
+                    _currentTrackIndex = _queue.IndexOf(currentTrack);
+                }
+            }
+
+            ResetShuffleOrder();
+            RefreshBrowsedQueueFromPlaylist(GetSelectedPlaylist(), refreshUi: false);
+            RefreshQueueListUi();
+            UpdateAudioEngineNextTrack();
+            SyncQueueSelectionToCurrent();
+            ShowToast("Folder removed from library");
         }
 
         #endregion
@@ -1170,14 +1859,42 @@ namespace AmberolWpf.Views
         {
             if (_queue == null || _queue.Count == 0 || index < 0 || index >= _queue.Count) return;
 
-            // Aggressively collect memory from the previous track
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-
             _currentTrackIndex = index;
+            SyncShuffleOrderWithTrack(index);
             var track = _queue[_currentTrackIndex];
 
+            ApplyTrackUi(track, playImmediately);
+
+            if (playImmediately)
+            {
+                _restoredPositionSec = 0;
+                try
+                {
+                    AudioEngine.Instance.PlayTrack(track.Path);
+                    UpdatePlayPauseVisual(isPlaying: true);
+                    UpdateAudioEngineNextTrack();
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"Playback error for '{track.Path}': {ex.Message}");
+                    UpdatePlayPauseVisual(isPlaying: false);
+                    _smtcService?.SetPlaybackStatus(false);
+                    ShowToast($"Cannot play \"{track.Title}\"");
+                    UpdateAudioEngineNextTrack();
+                }
+            }
+            else
+            {
+                _restoredPositionSec = 0;
+                AudioEngine.Instance.Stop();
+                UpdatePlayPauseVisual(isPlaying: false);
+                UpdateAudioEngineNextTrack();
+            }
+            SyncQueueSelectionToCurrent();
+        }
+
+        private void ApplyTrackUi(Track track, bool isPlaying)
+        {
             // Update details & marquee
             TrackTitleText.Text = track.Title;
             TrackArtistText.Text = track.Artist;
@@ -1193,12 +1910,7 @@ namespace AmberolWpf.Views
             Database.Instance.SetSetting("last_track_id", track.Id.ToString());
 
             // Ensure player controls are visible and welcome screen is collapsed
-            WelcomePanel.Visibility = Visibility.Collapsed;
-            AlbumArtBorder.Visibility = Visibility.Visible;
-            TrackInfoPanel.Visibility = Visibility.Visible;
-            WaveformBar.Visibility = Visibility.Visible;
-            TimeLabelsPanel.Visibility = Visibility.Visible;
-            PlaybackControlsPanel.Visibility = Visibility.Visible;
+            ShowPlayerPanels();
 
             // Update Favorite star visual state
             bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
@@ -1217,29 +1929,132 @@ namespace AmberolWpf.Views
             if (_smtcService != null)
             {
                 _smtcService.UpdateMetadata(track.Title, track.Artist, track.Album, track.CoverArt);
-                _smtcService.SetPlaybackStatus(playImmediately);
+                _smtcService.SetPlaybackStatus(isPlaying);
+            }
+        }
+
+        /// <summary>
+        /// Raised by the audio engine when it has seamlessly moved from the current
+        /// track into the preloaded next track (gapless or crossfade).
+        /// </summary>
+        private void AudioEngine_TrackTransitioned(object? sender, TrackTransitionedEventArgs e)
+        {
+            var transitionedPath = e.FilePath;
+            Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+            {
+                if (_queue.Count == 0) return;
+
+                // Ignore stale queued callbacks if playback has already moved on
+                // (manual track change, stop, new queue, etc.).
+                string enginePath = AudioEngine.Instance.CurrentFilePath ?? "";
+                if (!string.Equals(PathKey(enginePath), PathKey(transitionedPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                int nextIdx = -1;
+                if (_lookaheadNextIndex >= 0 && _lookaheadNextIndex < _queue.Count &&
+                    string.Equals(PathKey(_queue[_lookaheadNextIndex].Path), PathKey(transitionedPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    nextIdx = _lookaheadNextIndex;
+                }
+                else
+                {
+                    nextIdx = _queue.FindIndex(t =>
+                        string.Equals(PathKey(t.Path), PathKey(transitionedPath), StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (nextIdx < 0 || nextIdx >= _queue.Count) return;
+                _lookaheadNextIndex = -1;
+
+                if (_isShuffle && _queue.Count > 1 && !_isRepeat)
+                {
+                    CommitShuffleTo(nextIdx);
+                }
+                else if (_isShuffle)
+                {
+                    SyncShuffleOrderWithTrack(nextIdx);
+                }
+
+                _currentTrackIndex = nextIdx;
+                var track = _queue[nextIdx];
+                _restoredPositionSec = 0;
+                ApplyTrackUi(track, isPlaying: true);
+                UpdatePlayPauseVisual(isPlaying: true);
+                UpdateAudioEngineNextTrack();
+                SyncQueueSelectionToCurrent();
+            }));
+        }
+
+        private void SyncQueueSelectionToCurrent()
+        {
+            if (_currentTrackIndex < 0 || _currentTrackIndex >= _queue.Count) return;
+            if (_activeQueuePlaylistId != GetSelectedPlaylist().Id) return;
+
+            var currentTrack = _queue[_currentTrackIndex];
+            if (!_filteredQueue.Contains(currentTrack)) return;
+            if (Equals(QueueListBox.SelectedItem, currentTrack)) return;
+
+            bool previous = _isQueueRefreshing;
+            _isQueueRefreshing = true;
+            try
+            {
+                QueueListBox.SelectedItem = currentTrack;
+                QueueListBox.ScrollIntoView(currentTrack);
+            }
+            catch { }
+            finally
+            {
+                _isQueueRefreshing = previous;
+            }
+        }
+
+        private int PeekNextIndex()
+        {
+            if (_queue.Count == 0) return -1;
+            if (_isRepeat) return _currentTrackIndex;
+            if (_isShuffle && _queue.Count > 1)
+            {
+                return PeekNextShuffleIndex();
+            }
+            if (_currentTrackIndex < 0) return 0;
+            return (_currentTrackIndex + 1) % _queue.Count;
+        }
+
+        private void UpdateAudioEngineNextTrack()
+        {
+            var engine = AudioEngine.Instance;
+            bool lookaheadEnabled = engine.GaplessEnabled || engine.CrossfadeSeconds > 0;
+            if (!lookaheadEnabled || _queue.Count == 0 || _currentTrackIndex < 0 || _currentTrackIndex >= _queue.Count)
+            {
+                _lookaheadNextIndex = -1;
+                engine.SetNextTrack(null);
+                return;
             }
 
-            if (playImmediately)
+            int nextIdx = PeekNextIndex();
+            if (nextIdx < 0 || nextIdx >= _queue.Count)
             {
-                try
-                {
-                    AudioEngine.Instance.PlayTrack(track.Path);
-                    UpdatePlayPauseVisual(isPlaying: true);
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Playback error for '{track.Path}': {ex.Message}");
-                    UpdatePlayPauseVisual(isPlaying: false);
-                    _smtcService?.SetPlaybackStatus(false);
-                    ShowToast($"Cannot play \"{track.Title}\"");
-                }
+                _lookaheadNextIndex = -1;
+                engine.SetNextTrack(null);
+                return;
+            }
+
+            var nextTrack = _queue[nextIdx];
+            if (engine.SetNextTrack(nextTrack.Path))
+            {
+                _lookaheadNextIndex = nextIdx;
             }
             else
             {
-                AudioEngine.Instance.Stop();
-                UpdatePlayPauseVisual(isPlaying: false);
+                _lookaheadNextIndex = -1;
             }
+        }
+
+        private void InvalidateLookahead()
+        {
+            _lookaheadNextIndex = -1;
+            AudioEngine.Instance.SetNextTrack(null);
         }
 
         private void UpdateQualityBadge(Track track)
@@ -1256,26 +2071,62 @@ namespace AmberolWpf.Views
             }
         }
 
-        private (BitmapImage? cover, BitmapImage? backdrop) LoadCoverPair(string trackPath)
+        private (BitmapImage? cover, BitmapImage? backdrop) LoadCoverPair(Track track)
         {
+            // Runs on a worker thread: only touches files/decoders, never UI elements.
+            byte[]? imgData = null;
             try
             {
-                using (var tagFile = TagLib.File.Create(trackPath))
+                string coverCache = GetCoverCachePath(track.Path);
+                if (File.Exists(coverCache))
                 {
+                    imgData = File.ReadAllBytes(coverCache);
+                }
+            }
+            catch { }
+
+            if (imgData == null)
+            {
+                try
+                {
+                    using var tagFile = AudioTagReader.CreateTagFile(track.Path);
                     if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
                     {
-                        byte[] imgData = tagFile.Tag.Pictures[0].Data.Data;
-                        var cover = DecodeBitmap(imgData, 200);
-                        var backdrop = DecodeBitmap(imgData, 48);
-                        return (cover, backdrop);
+                        imgData = tagFile.Tag.Pictures[0].Data.Data;
+                        SaveThumbnail(imgData, track.Path);
                     }
                 }
+                catch
+                {
+                    // Fall back to the cached thumbnail below.
+                }
+            }
+
+            if (imgData == null)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(track.CoverArt) && File.Exists(track.CoverArt))
+                    {
+                        imgData = File.ReadAllBytes(track.CoverArt);
+                    }
+                }
+                catch
+                {
+                    // No artwork available.
+                }
+            }
+
+            if (imgData == null) return (null, null);
+
+            try
+            {
+                return (DecodeBitmap(imgData, 200), DecodeBitmap(imgData, 48));
             }
             catch
             {
-                // Fallback
+                return (null, null);
             }
-            return (null, null);
         }
 
         private static BitmapImage DecodeBitmap(byte[] imgData, int decodePixelWidth)
@@ -1294,7 +2145,14 @@ namespace AmberolWpf.Views
 
         private void UpdateBackdrop(Track track)
         {
-            var (coverBitmap, backdropBitmap) = LoadCoverPair(track.Path);
+            int generation = ++_coverLoadGeneration;
+            _ = LoadAndApplyBackdropAsync(track, generation);
+        }
+
+        private async System.Threading.Tasks.Task LoadAndApplyBackdropAsync(Track track, int generation)
+        {
+            var (coverBitmap, backdropBitmap) = await System.Threading.Tasks.Task.Run(() => LoadCoverPair(track));
+            if (generation != _coverLoadGeneration) return;
 
             UpdateAccentColor(ColorExtractor.ExtractAccentColor(coverBitmap));
             CrossfadeCoverArt(coverBitmap);
@@ -1622,7 +2480,7 @@ namespace AmberolWpf.Views
             {
                 try
                 {
-                    using (var tagFile = TagLib.File.Create(track.Path))
+                    using (var tagFile = AudioTagReader.CreateTagFile(track.Path))
                     {
                         lrcText = tagFile.Tag.Lyrics;
                     }
@@ -1843,6 +2701,182 @@ namespace AmberolWpf.Views
             });
         }
 
+        private void ResetShuffleOrder()
+        {
+            _shuffleOrder.Clear();
+            _shufflePos = -1;
+            _pendingShuffleCycle = null;
+        }
+
+        private List<int> BuildShuffledCycle(int avoidFirstIndex)
+        {
+            var order = new List<int>(_queue.Count);
+            for (int i = 0; i < _queue.Count; i++) order.Add(i);
+            for (int i = order.Count - 1; i > 0; i--)
+            {
+                int j = Random.Shared.Next(i + 1);
+                (order[i], order[j]) = (order[j], order[i]);
+            }
+            if (order.Count > 1 && order[0] == avoidFirstIndex)
+            {
+                int swapWith = Random.Shared.Next(1, order.Count);
+                (order[0], order[swapWith]) = (order[swapWith], order[0]);
+            }
+            return order;
+        }
+
+        private void BuildShuffleOrder()
+        {
+            _shuffleOrder.Clear();
+            _pendingShuffleCycle = null;
+            for (int i = 0; i < _queue.Count; i++)
+            {
+                _shuffleOrder.Add(i);
+            }
+            for (int i = _shuffleOrder.Count - 1; i > 0; i--)
+            {
+                int j = Random.Shared.Next(i + 1);
+                (_shuffleOrder[i], _shuffleOrder[j]) = (_shuffleOrder[j], _shuffleOrder[i]);
+            }
+
+            _shufflePos = 0;
+            if (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+            {
+                int currentPos = _shuffleOrder.IndexOf(_currentTrackIndex);
+                if (currentPos > 0)
+                {
+                    (_shuffleOrder[0], _shuffleOrder[currentPos]) = (_shuffleOrder[currentPos], _shuffleOrder[0]);
+                }
+            }
+        }
+
+        private void SyncShuffleOrderWithTrack(int index)
+        {
+            if (!_isShuffle) return;
+            if (_shuffleOrder.Count != _queue.Count || _shufflePos < 0 || _shufflePos >= _shuffleOrder.Count)
+            {
+                BuildShuffleOrder();
+                return;
+            }
+
+            int pos = _shuffleOrder.IndexOf(index);
+            if (pos >= 0 && pos != _shufflePos && _shuffleOrder[_shufflePos] != index)
+            {
+                // Manual selection from the queue list: continue the shuffled cycle from that slot.
+                _shufflePos = pos;
+                _pendingShuffleCycle = null;
+            }
+        }
+
+        private int PeekNextShuffleIndex()
+        {
+            if (_queue.Count == 0) return -1;
+            if (_shuffleOrder.Count != _queue.Count || _shufflePos < 0 || _shufflePos >= _shuffleOrder.Count)
+            {
+                BuildShuffleOrder();
+                if (_shuffleOrder.Count == 0) return -1;
+                if (_shuffleOrder.Count == 1) return _shuffleOrder[0];
+                return _shufflePos + 1 < _shuffleOrder.Count ? _shuffleOrder[_shufflePos + 1] : _shuffleOrder[0];
+            }
+
+            if (_shufflePos + 1 < _shuffleOrder.Count)
+            {
+                return _shuffleOrder[_shufflePos + 1];
+            }
+
+            // Preview the next shuffled cycle without committing it; it is applied
+            // when the transition actually happens.
+            if (_pendingShuffleCycle == null || _pendingShuffleCycle.Count != _queue.Count)
+            {
+                _pendingShuffleCycle = BuildShuffledCycle(_shuffleOrder[_shufflePos]);
+            }
+            return _pendingShuffleCycle[0];
+        }
+
+        private void CommitShuffleTo(int index)
+        {
+            if (!_isShuffle || _queue.Count == 0) return;
+            if (_shuffleOrder.Count != _queue.Count || _shufflePos < 0 || _shufflePos >= _shuffleOrder.Count)
+            {
+                BuildShuffleOrder();
+                SyncShuffleOrderWithTrack(index);
+                return;
+            }
+
+            if (_shufflePos + 1 < _shuffleOrder.Count && _shuffleOrder[_shufflePos + 1] == index)
+            {
+                _shufflePos++;
+                return;
+            }
+
+            if (_shufflePos + 1 >= _shuffleOrder.Count &&
+                _pendingShuffleCycle != null &&
+                _pendingShuffleCycle.Count == _queue.Count &&
+                _pendingShuffleCycle[0] == index)
+            {
+                _shuffleOrder.Clear();
+                _shuffleOrder.AddRange(_pendingShuffleCycle);
+                _pendingShuffleCycle = null;
+                _shufflePos = 0;
+                return;
+            }
+
+            SyncShuffleOrderWithTrack(index);
+        }
+
+        private int GetNextShuffleIndex()
+        {
+            if (_queue.Count == 0) return -1;
+            if (_shuffleOrder.Count != _queue.Count || _shufflePos < 0 || _shufflePos >= _shuffleOrder.Count)
+            {
+                bool hadCurrent = _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count;
+                BuildShuffleOrder();
+                if (_shuffleOrder.Count == 0) return -1;
+                if (_shuffleOrder.Count == 1) return _shuffleOrder[0];
+                // BuildShuffleOrder places the current track at position 0; Next must move past it.
+                _shufflePos = hadCurrent ? 1 : 0;
+                return _shuffleOrder[_shufflePos];
+            }
+
+            if (_shufflePos + 1 < _shuffleOrder.Count)
+            {
+                _shufflePos++;
+                return _shuffleOrder[_shufflePos];
+            }
+
+            // New shuffled cycle: play every track once, avoiding immediate repeats across cycles.
+            int lastIndex = _shuffleOrder[_shufflePos];
+            var nextCycle = _pendingShuffleCycle;
+            if (nextCycle == null || nextCycle.Count != _queue.Count)
+            {
+                nextCycle = BuildShuffledCycle(lastIndex);
+            }
+            _pendingShuffleCycle = null;
+            _shuffleOrder.Clear();
+            _shuffleOrder.AddRange(nextCycle);
+            _shufflePos = 0;
+            return _shuffleOrder.Count > 0 ? _shuffleOrder[0] : -1;
+        }
+
+        private int GetPreviousShuffleIndex()
+        {
+            if (_queue.Count == 0) return -1;
+            if (_shuffleOrder.Count != _queue.Count || _shufflePos < 0 || _shufflePos >= _shuffleOrder.Count)
+            {
+                BuildShuffleOrder();
+                return _shuffleOrder.Count > 0 ? _shuffleOrder[0] : -1;
+            }
+
+            if (_shufflePos > 0)
+            {
+                _shufflePos--;
+                return _shuffleOrder[_shufflePos];
+            }
+
+            _shufflePos = _shuffleOrder.Count - 1;
+            return _shuffleOrder[_shufflePos];
+        }
+
         private void AudioEngine_PlaybackFinished(object sender, EventArgs e)
         {
             Dispatcher.Invoke(() =>
@@ -1855,13 +2889,8 @@ namespace AmberolWpf.Views
                 }
                 else if (_isShuffle && _queue.Count > 1)
                 {
-                    var rand = new Random();
-                    int nextIdx = rand.Next(_queue.Count);
-                    if (nextIdx == _currentTrackIndex)
-                    {
-                        nextIdx = (nextIdx + 1) % _queue.Count;
-                    }
-                    SelectTrack(nextIdx, playImmediately: true);
+                    int nextIdx = GetNextShuffleIndex();
+                    if (nextIdx >= 0) SelectTrack(nextIdx, playImmediately: true);
                 }
                 else
                 {
@@ -1909,45 +2938,142 @@ namespace AmberolWpf.Views
         private void PreviousButton_Click(object sender, RoutedEventArgs e)
         {
             if (_queue.Count == 0) return;
-            int prevIdx = _currentTrackIndex - 1;
-            if (prevIdx < 0) prevIdx = _queue.Count - 1;
-            SelectTrack(prevIdx, playImmediately: true);
+            int prevIdx = _isShuffle && _queue.Count > 1
+                ? GetPreviousShuffleIndex()
+                : (_currentTrackIndex - 1 + _queue.Count) % _queue.Count;
+            if (prevIdx >= 0) SelectTrack(prevIdx, playImmediately: true);
         }
 
         private void NextButton_Click(object sender, RoutedEventArgs e)
         {
             if (_queue.Count == 0) return;
-            int nextIdx = (_currentTrackIndex + 1) % _queue.Count;
-            SelectTrack(nextIdx, playImmediately: true);
+            int nextIdx = _isShuffle && _queue.Count > 1
+                ? GetNextShuffleIndex()
+                : (_currentTrackIndex + 1) % _queue.Count;
+            if (nextIdx >= 0) SelectTrack(nextIdx, playImmediately: true);
+        }
+
+        private Playlist GetSelectedPlaylist()
+        {
+            return PlaylistsListBox.SelectedItem as Playlist
+                ?? new Playlist { Id = 9999, Name = "All Songs" };
+        }
+
+        private static bool IsReservedPlaylistName(string name)
+        {
+            return name.Equals("All Songs", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("Favorites", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("Library", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool ValidateNewPlaylistName(string name, int? ignoreId = null)
+        {
+            if (IsReservedPlaylistName(name))
+            {
+                ShowCustomMessageBox($"\"{name}\" is a reserved playlist name.", "Invalid Playlist Name", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            var playlists = Database.Instance.GetPlaylists();
+            if (playlists.Any(p => p.Id != ignoreId && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                ShowCustomMessageBox($"A playlist named \"{name}\" already exists.", "Duplicate Playlist", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            return true;
+        }
+
+        private List<Track> GetPlaylistTracks(Playlist playlist, List<Track>? allTracks = null)
+        {
+            allTracks ??= Database.Instance.GetTracks();
+            if (playlist.Id == 9999)
+            {
+                return new List<Track>(allTracks);
+            }
+
+            var fresh = Database.Instance.GetPlaylists().Find(p => p.Id == playlist.Id) ?? playlist;
+            var byId = new Dictionary<int, Track>();
+            foreach (var track in allTracks)
+            {
+                byId[track.Id] = track;
+            }
+
+            var result = new List<Track>();
+            var seen = new HashSet<int>();
+            foreach (int id in fresh.TrackIds ?? new List<int>())
+            {
+                if (seen.Add(id) && byId.TryGetValue(id, out var track))
+                {
+                    result.Add(track);
+                }
+            }
+            return result;
+        }
+
+        private void RefreshBrowsedQueueFromPlaylist(Playlist? playlist = null, bool refreshUi = true)
+        {
+            playlist ??= GetSelectedPlaylist();
+            // The playlist that owns the active play queue shows the live queue
+            // (including Play Next / Add to Queue items); other lists show their
+            // stored playlist contents.
+            _browsedQueue = playlist.Id == _activeQueuePlaylistId
+                ? new List<Track>(_queue)
+                : GetPlaylistTracks(playlist);
+            if (refreshUi)
+            {
+                RefreshQueueListUi();
+            }
         }
 
         private void FavoriteButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
-            {
-                var track = _queue[_currentTrackIndex];
-                Database.Instance.ToggleTrackInPlaylist("Favorites", track.Id);
-                
-                // Update visual state
-                bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
-                UpdateFavoriteStarVisual(isFav);
+            if (_currentTrackIndex < 0 || _currentTrackIndex >= _queue.Count) return;
 
-                // If we are currently viewing the "Favorites" playlist, refresh the queue
-                if (PlaylistsListBox.SelectedItem is Playlist selected && selected.Name == "Favorites")
+            var track = _queue[_currentTrackIndex];
+            Database.Instance.ToggleTrackInPlaylist("Favorites", track.Id);
+
+            bool isFav = Database.Instance.IsTrackInPlaylist("Favorites", track.Id);
+            UpdateFavoriteStarVisual(isFav);
+
+            var selectedPlaylist = GetSelectedPlaylist();
+            bool favoritesView = selectedPlaylist.Id == 2;
+
+            // If the active playback queue is Favorites, update it without interrupting
+            // the currently playing song when it is un-favorited.
+            if (_activeQueuePlaylistId == 2)
+            {
+                var favPlaylist = Database.Instance.GetPlaylists().Find(p => p.Name == "Favorites")
+                    ?? new Playlist { Id = 2, Name = "Favorites" };
+                var newQueue = GetPlaylistTracks(favPlaylist, Database.Instance.GetTracks());
+                var current = _queue[_currentTrackIndex];
+                int newIdx = newQueue.IndexOf(current);
+                if (newIdx >= 0)
                 {
-                    var allTracks = Database.Instance.GetTracks();
-                    var playlists = Database.Instance.GetPlaylists();
-                    var updatedFav = playlists.Find(p => p.Name == "Favorites") ?? selected;
-                    var trackIds = updatedFav.TrackIds ?? new List<int>();
-                    _queue = allTracks.Where(t => trackIds.Contains(t.Id)).ToList();
-                    QueueListBox.ItemsSource = null;
-                    QueueListBox.ItemsSource = _queue;
-                    PlayQueueHeaderTitle.Text = $"Play Queue ({_queue.Count})";
+                    _queue = newQueue;
+                    _currentTrackIndex = newIdx;
                 }
+                else
+                {
+                    int insertAt = Math.Clamp(_currentTrackIndex, 0, newQueue.Count);
+                    newQueue.Insert(insertAt, current);
+                    _queue = newQueue;
+                    _currentTrackIndex = insertAt;
+                }
+                SyncShuffleOrderWithTrack(_currentTrackIndex);
+                UpdateAudioEngineNextTrack();
+            }
+
+            // Keep the browsed list (and active search filter) in sync when viewing Favorites.
+            if (favoritesView)
+            {
+                RefreshBrowsedQueueFromPlaylist(selectedPlaylist, refreshUi: true);
+            }
+            else if (_activeQueuePlaylistId == 2)
+            {
+                RefreshQueueListUi();
             }
         }
 
-        private void InitializePlaylists()
+        private void InitializePlaylists(bool refreshBrowsedQueue = true)
         {
             var playlists = Database.Instance.GetPlaylists();
             var items = new List<Playlist>();
@@ -1983,175 +3109,393 @@ namespace AmberolWpf.Views
                 }
             }
 
-            PlaylistsListBox.ItemsSource = items;
-            PlaylistsListBox.SelectedIndex = 0;
+            int selectedId = (PlaylistsListBox.SelectedItem as Playlist)?.Id ?? 9999;
+            if (PlaylistsListBox.SelectedItem == null &&
+                int.TryParse(Database.Instance.GetSetting("selected_playlist_id", ""), out int savedSelectedId))
+            {
+                selectedId = savedSelectedId;
+            }
+            _suppressPlaylistSelection = true;
+            try
+            {
+                PlaylistsListBox.ItemsSource = items;
+                int selectIndex = items.FindIndex(p => p.Id == selectedId);
+                PlaylistsListBox.SelectedIndex = selectIndex >= 0 ? selectIndex : 0;
+            }
+            finally
+            {
+                _suppressPlaylistSelection = false;
+            }
+
+            if (refreshBrowsedQueue && _queue != null)
+            {
+                RefreshBrowsedQueueFromPlaylist(GetSelectedPlaylist(), refreshUi: true);
+            }
         }
 
         private void PlaylistsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (PlaylistsListBox.SelectedItem is Playlist selectedPlaylist)
+            if (_suppressPlaylistSelection) return;
+            if (PlaylistsListBox.SelectedItem is not Playlist selectedPlaylist) return;
+
+            Database.Instance.SetSetting("selected_playlist_id", selectedPlaylist.Id.ToString());
+            RefreshBrowsedQueueFromPlaylist(selectedPlaylist, refreshUi: true);
+
+            // When nothing is actively loaded, browsing a playlist also makes it the
+            // active play queue so Next / auto-advance use what is shown. If a track is
+            // already loaded (even paused or restored from a previous session), keep the
+            // active queue intact and only change the browsed list.
+            bool hasLoadedTrack = _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count;
+            if (_queue.Count == 0 || (!hasLoadedTrack && !AudioEngine.Instance.IsPlaying))
             {
-                var allTracks = Database.Instance.GetTracks();
-                
-                if (selectedPlaylist.Id == 9999) // All Songs
-                {
-                    _browsedQueue = allTracks;
-                }
-                else
-                {
-                    // Refresh the playlist reference from database to get latest track IDs
-                    var playlists = Database.Instance.GetPlaylists();
-                    var currentPlaylist = playlists.Find(p => p.Id == selectedPlaylist.Id) ?? selectedPlaylist;
-                    var trackIds = currentPlaylist.TrackIds ?? new List<int>();
-                    _browsedQueue = allTracks.Where(t => trackIds.Contains(t.Id)).ToList();
-                }
-
-                QueueListBox.ItemsSource = null;
-                QueueListBox.ItemsSource = _browsedQueue;
-
-                PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
+                _queue = new List<Track>(_browsedQueue);
+                _activeQueuePlaylistId = selectedPlaylist.Id;
+                _currentTrackIndex = -1;
+                ResetShuffleOrder();
+                UpdateAudioEngineNextTrack();
             }
         }
 
-        private void PlayPlaylist_Click(object sender, RoutedEventArgs e)
+        private void PlayPlaylist(Playlist playlist)
         {
-            var button = (Button)sender;
-            var playlist = (Playlist)button.Tag;
             if (playlist == null) return;
-
-            var allTracks = Database.Instance.GetTracks();
-            List<Track> playlistTracks;
-
-            if (playlist.Id == 9999) // All Songs
-            {
-                playlistTracks = allTracks;
-            }
-            else
-            {
-                var playlists = Database.Instance.GetPlaylists();
-                var currentPlaylist = playlists.Find(p => p.Id == playlist.Id) ?? playlist;
-                var trackIds = currentPlaylist.TrackIds ?? new List<int>();
-                playlistTracks = allTracks.Where(t => trackIds.Contains(t.Id)).ToList();
-            }
-
-            if (playlistTracks.Count > 0)
-            {
-                // Load into active queue and browsed queue
-                _queue = playlistTracks;
-                _browsedQueue = playlistTracks;
-                QueueListBox.ItemsSource = null;
-                QueueListBox.ItemsSource = _browsedQueue;
-                PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
-
-                // Play first song
-                SelectTrack(0, playImmediately: true);
-            }
-            else
+            var tracks = GetPlaylistTracks(playlist);
+            if (tracks.Count == 0)
             {
                 ShowCustomMessageBox("This playlist has no songs.", "Empty Playlist", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
             }
-        }
 
-        private void OptionsButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (_currentTrackIndex < 0 || _currentTrackIndex >= _queue.Count) return;
-            var track = _queue[_currentTrackIndex];
-
-            var contextMenu = new ContextMenu();
-
-            // Menu Item 1: Details
-            var itemDetails = new MenuItem { Header = "Song Details" };
-            itemDetails.Click += (s, ev) =>
+            // Select the playlist in the sidebar without letting the selection handler
+            // activate a queue behind our back.
+            _suppressPlaylistSelection = true;
+            try
             {
-                ShowCustomMessageBox($"File: {track.FileName}\nPath: {track.Path}\nSize: {track.SizeBytes / (1024f * 1024f):F2} MB", "Song Details", MessageBoxButton.OK, MessageBoxImage.Information);
-            };
-            contextMenu.Items.Add(itemDetails);
-
-         //   contextMenu.Items.Add(new Separator());
-
-            // Menu Item 2: Add to Playlist
-            var itemAddToPlaylist = new MenuItem { Header = "Add to Playlist" };
-
-            // Option to Create a Playlist right from the context menu
-            var itemCreatePlaylist = new MenuItem { Header = "Create Playlist" };
-            itemCreatePlaylist.Click += (s, ev) =>
-            {
-                string name = PromptForPlaylistName();
-                if (string.IsNullOrEmpty(name)) return;
-
-                var freshPlaylists = Database.Instance.GetPlaylists();
-                if (freshPlaylists.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                {
-                    ShowCustomMessageBox($"A playlist named \"{name}\" already exists.", "Duplicate Playlist", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    return;
-                }
-
-                var newPlaylist = new Playlist
-                {
-                    Id = freshPlaylists.Count > 0 ? freshPlaylists.Max(p => p.Id) + 1 : 1,
-                    Name = name,
-                    CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                    UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                    TrackIds = new List<int> { track.Id } // Add the song immediately
-                };
-                freshPlaylists.Add(newPlaylist);
-                Database.Instance.SavePlaylists(freshPlaylists);
-
-                InitializePlaylists();
-
-                // Select the newly created playlist in the UI
                 for (int i = 0; i < PlaylistsListBox.Items.Count; i++)
                 {
-                    if (PlaylistsListBox.Items[i] is Playlist pl && pl.Id == newPlaylist.Id)
+                    if (PlaylistsListBox.Items[i] is Playlist p && p.Id == playlist.Id)
                     {
                         PlaylistsListBox.SelectedIndex = i;
                         break;
                     }
                 }
-            };
-            itemAddToPlaylist.Items.Add(itemCreatePlaylist);
-            
-            var playlists = Database.Instance.GetPlaylists();
-            foreach (var p in playlists)
+            }
+            finally
             {
-                // Exclude "Library" and "Favorites" from addition list (Favorites has a dedicated star button)
-                if (p.Name == "Library" || p.Name == "Favorites") continue;
-
-                var playlistItem = new MenuItem { Header = p.Name, Tag = p };
-                playlistItem.Click += (s, ev) =>
-                {
-                    var clickedMenu = (MenuItem)s;
-                    var targetPlaylist = (Playlist)clickedMenu.Tag;
-                    if (targetPlaylist != null)
-                    {
-                        // Reload playlists from database to avoid stale references
-                        var freshPlaylists = Database.Instance.GetPlaylists();
-                        var dbPlaylist = freshPlaylists.Find(x => x.Id == targetPlaylist.Id);
-                        if (dbPlaylist != null)
-                        {
-                            if (!dbPlaylist.TrackIds.Contains(track.Id))
-                            {
-                                dbPlaylist.TrackIds.Add(track.Id);
-                                dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                                Database.Instance.SavePlaylists(freshPlaylists);
-                                
-                                // Refresh browsed list if we are currently looking at this playlist
-                                if (PlaylistsListBox.SelectedItem is Playlist selected && selected.Id == dbPlaylist.Id)
-                                {
-                                    var allTracks = Database.Instance.GetTracks();
-                                    _browsedQueue = allTracks.Where(t => dbPlaylist.TrackIds.Contains(t.Id)).ToList();
-                                    QueueListBox.ItemsSource = null;
-                                    QueueListBox.ItemsSource = _browsedQueue;
-                                    PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
-                                }
-                            }
-                        }
-                    }
-                };
-                itemAddToPlaylist.Items.Add(playlistItem);
+                _suppressPlaylistSelection = false;
             }
 
-            contextMenu.Items.Add(itemAddToPlaylist);
+            Database.Instance.SetSetting("selected_playlist_id", playlist.Id.ToString());
+            _browsedQueue = new List<Track>(tracks);
+            _queue = new List<Track>(tracks);
+            _activeQueuePlaylistId = playlist.Id;
+            _currentTrackIndex = -1;
+            ResetShuffleOrder();
+            RefreshQueueListUi();
+            ShowPlayerPanels();
+            SelectTrack(0, playImmediately: true);
+        }
+
+        private void PlayPlaylist_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button && button.Tag is Playlist playlist)
+            {
+                PlayPlaylist(playlist);
+            }
+        }
+
+        private void DeletePlaylistWithConfirm(Playlist playlist)
+        {
+            if (playlist == null || !playlist.CanDelete) return;
+
+            var result = ShowCustomMessageBox($"Are you sure you want to delete the playlist \"{playlist.Name}\"?", "Delete Playlist", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (result != MessageBoxResult.Yes) return;
+
+            var playlists = Database.Instance.GetPlaylists();
+            var dbPlaylist = playlists.Find(x => x.Id == playlist.Id) ?? playlists.Find(x => x.Name == playlist.Name);
+            if (dbPlaylist == null || !dbPlaylist.CanDelete) return;
+
+            bool wasActiveQueue = _activeQueuePlaylistId == dbPlaylist.Id;
+            bool wasPlaying = AudioEngine.Instance.IsPlaying;
+            int oldIndex = _currentTrackIndex;
+            Track? currentTrack = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                ? _queue[_currentTrackIndex]
+                : null;
+
+            playlists.Remove(dbPlaylist);
+            Database.Instance.SavePlaylists(playlists);
+
+            InitializePlaylists();
+
+            if (wasActiveQueue)
+            {
+                // The deleted playlist owned the playback queue: switch to the newly
+                // selected list and keep playing the same song if it is still there.
+                _activeQueuePlaylistId = GetSelectedPlaylist().Id;
+                _queue = new List<Track>(_browsedQueue);
+                _currentTrackIndex = currentTrack != null ? _queue.FindIndex(t => t.Id == currentTrack.Id) : -1;
+
+                if (_currentTrackIndex >= 0)
+                {
+                    ResetShuffleOrder();
+                    if (_isShuffle) SyncShuffleOrderWithTrack(_currentTrackIndex);
+                    UpdateAudioEngineNextTrack();
+                    RefreshQueueListUi();
+                }
+                else if (_queue.Count > 0)
+                {
+                    int target = Math.Clamp(oldIndex, 0, _queue.Count - 1);
+                    _currentTrackIndex = -1;
+                    ResetShuffleOrder();
+                    RefreshQueueListUi();
+                    SelectTrack(target, playImmediately: wasPlaying);
+                }
+                else
+                {
+                    _currentTrackIndex = -1;
+                    AudioEngine.Instance.Stop();
+                    _smtcService?.SetPlaybackStatus(false);
+                    ResetShuffleOrder();
+                    InvalidateLookahead();
+                    RefreshQueueListUi();
+                    ShowWelcomeScreen();
+                }
+            }
+
+            if (_queue.Count == 0) _activeQueuePlaylistId = 9999;
+            Database.Instance.SetSetting("selected_playlist_id", GetSelectedPlaylist().Id.ToString());
+            ShowToast($"Deleted playlist \"{dbPlaylist.Name}\"");
+        }
+
+        private void ShowPlayerPanels()
+        {
+            WelcomePanel.Visibility = Visibility.Collapsed;
+            AlbumArtBorder.Visibility = Visibility.Visible;
+            TrackInfoPanel.Visibility = Visibility.Visible;
+            WaveformBar.Visibility = Visibility.Visible;
+            TimeLabelsPanel.Visibility = Visibility.Visible;
+            PlaybackControlsPanel.Visibility = Visibility.Visible;
+            BottomToolbarPanel.Visibility = Visibility.Visible;
+        }
+
+        private void AddTrackToPlaylist(int playlistId, Track track)
+        {
+            if (playlistId == 9999) return;
+            var freshPlaylists = Database.Instance.GetPlaylists();
+            var dbPlaylist = freshPlaylists.Find(x => x.Id == playlistId);
+            if (dbPlaylist == null) return;
+
+            if (dbPlaylist.TrackIds.Contains(track.Id))
+            {
+                ShowToast($"Already in \"{dbPlaylist.Name}\"");
+                return;
+            }
+
+            dbPlaylist.TrackIds.Add(track.Id);
+            dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            Database.Instance.SavePlaylists(freshPlaylists);
+
+            if (_activeQueuePlaylistId == playlistId && !_queue.Any(t => t.Id == track.Id))
+            {
+                _queue.Add(track);
+                ResetShuffleOrder();
+                if (_isShuffle && _currentTrackIndex >= 0) SyncShuffleOrderWithTrack(_currentTrackIndex);
+                UpdateAudioEngineNextTrack();
+            }
+
+            if (GetSelectedPlaylist().Id == playlistId)
+            {
+                RefreshBrowsedQueueFromPlaylist(GetSelectedPlaylist(), refreshUi: true);
+            }
+
+            ShowToast($"Added \"{track.Title}\" to \"{dbPlaylist.Name}\"");
+        }
+
+        private void RemoveTrackFromPlaylist(int playlistId, Track track)
+        {
+            if (playlistId == 9999) return;
+            var freshPlaylists = Database.Instance.GetPlaylists();
+            var dbPlaylist = freshPlaylists.Find(x => x.Id == playlistId);
+            if (dbPlaylist != null && dbPlaylist.TrackIds.Remove(track.Id))
+            {
+                dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                Database.Instance.SavePlaylists(freshPlaylists);
+            }
+
+            if (_activeQueuePlaylistId == playlistId)
+            {
+                RemoveTrackFromActiveQueue(track);
+            }
+
+            if (GetSelectedPlaylist().Id == playlistId)
+            {
+                RefreshBrowsedQueueFromPlaylist(GetSelectedPlaylist(), refreshUi: true);
+            }
+            else
+            {
+                RefreshQueueListUi();
+            }
+        }
+
+        private void RemoveTrackFromActiveQueue(Track track)
+        {
+            int idx = _queue.IndexOf(track);
+            if (idx < 0) return;
+
+            bool wasPlaying = AudioEngine.Instance.IsPlaying;
+            _queue.RemoveAt(idx);
+            if (idx < _currentTrackIndex)
+            {
+                _currentTrackIndex--;
+            }
+            else if (idx == _currentTrackIndex)
+            {
+                _currentTrackIndex = -1;
+                if (_queue.Count > 0)
+                {
+                    int nextIdx = Math.Min(idx, _queue.Count - 1);
+                    ResetShuffleOrder();
+                    SelectTrack(nextIdx, playImmediately: wasPlaying);
+                }
+                else
+                {
+                    AudioEngine.Instance.Stop();
+                    _smtcService?.SetPlaybackStatus(false);
+                    ShowWelcomeScreen();
+                }
+            }
+
+            if (_queue.Count == 0) _activeQueuePlaylistId = 9999;
+            ResetShuffleOrder();
+            if (_isShuffle && _currentTrackIndex >= 0) SyncShuffleOrderWithTrack(_currentTrackIndex);
+            UpdateAudioEngineNextTrack();
+            if (GetSelectedPlaylist().Id == _activeQueuePlaylistId)
+            {
+                _browsedQueue = new List<Track>(_queue);
+            }
+            RefreshQueueListUi();
+        }
+
+        private void RenamePlaylist(Playlist playlist)
+        {
+            if (playlist == null || playlist.Id == 9999 || playlist.Id == 2) return;
+            string? newName = PromptForPlaylistName("Rename Playlist", "Playlist Name", "Rename", playlist.Name);
+            if (string.IsNullOrWhiteSpace(newName) || newName.Equals(playlist.Name, StringComparison.Ordinal)) return;
+            if (!ValidateNewPlaylistName(newName, playlist.Id)) return;
+
+            var playlists = Database.Instance.GetPlaylists();
+            var dbPlaylist = playlists.Find(p => p.Id == playlist.Id);
+            if (dbPlaylist == null) return;
+            dbPlaylist.Name = newName;
+            dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            Database.Instance.SavePlaylists(playlists);
+            InitializePlaylists();
+            ShowToast($"Renamed playlist to \"{newName}\"");
+        }
+
+        private void RenamePlaylist_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button b && b.Tag is Playlist playlist)
+            {
+                RenamePlaylist(playlist);
+            }
+        }
+
+        private void OptionsButton_Click(object sender, RoutedEventArgs e)
+        {
+            Track? track = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                ? _queue[_currentTrackIndex]
+                : null;
+
+            var contextMenu = new ContextMenu();
+
+            if (track != null)
+            {
+                // Menu Item 1: Details
+                var itemDetails = new MenuItem { Header = "Song Details" };
+                itemDetails.Click += (s, ev) =>
+                {
+                    ShowCustomMessageBox($"File: {track.FileName}\nPath: {track.Path}\nSize: {track.SizeBytes / (1024f * 1024f):F2} MB", "Song Details", MessageBoxButton.OK, MessageBoxImage.Information);
+                };
+                contextMenu.Items.Add(itemDetails);
+
+                // Menu Item 2: Add to Playlist
+                var itemAddToPlaylist = new MenuItem { Header = "Add to Playlist" };
+
+                // Option to create a playlist right from the context menu
+                var itemCreatePlaylist = new MenuItem { Header = "New Playlist..." };
+                itemCreatePlaylist.Click += (s, ev) => CreateNewPlaylistWithTrack(track);
+                itemAddToPlaylist.Items.Add(itemCreatePlaylist);
+                itemAddToPlaylist.Items.Add(new Separator());
+
+                var playlists = Database.Instance.GetPlaylists();
+                foreach (var p in playlists)
+                {
+                    if (p.Name == "Library") continue;
+
+                    var playlistItem = new MenuItem { Header = p.Name, Tag = p };
+                    playlistItem.Click += (s, ev) =>
+                    {
+                        if ((MenuItem)s is MenuItem mi && mi.Tag is Playlist targetPlaylist)
+                        {
+                            AddTrackToPlaylist(targetPlaylist.Id, track);
+                        }
+                    };
+                    itemAddToPlaylist.Items.Add(playlistItem);
+                }
+
+                contextMenu.Items.Add(itemAddToPlaylist);
+
+                var selectedPlaylist = GetSelectedPlaylist();
+                if (selectedPlaylist.Id != 9999 && selectedPlaylist.Id != 2)
+                {
+                    var itemRemoveFromPlaylist = new MenuItem { Header = $"Remove from \"{selectedPlaylist.Name}\"" };
+                    itemRemoveFromPlaylist.Click += (s, ev) => RemoveTrackFromPlaylist(selectedPlaylist.Id, track);
+                    contextMenu.Items.Add(itemRemoveFromPlaylist);
+                }
+
+                contextMenu.Items.Add(new Separator());
+            }
+
+            // Playback transitions: Gapless + Crossfade
+            var itemGapless = new MenuItem
+            {
+                Header = "Gapless Playback",
+                IsCheckable = true,
+                IsChecked = _gaplessEnabled
+            };
+            itemGapless.Click += (s, ev) =>
+            {
+                _gaplessEnabled = !_gaplessEnabled;
+                AudioEngine.Instance.GaplessEnabled = _gaplessEnabled;
+                Database.Instance.SetSetting("gapless", _gaplessEnabled ? "true" : "false");
+                UpdateAudioEngineNextTrack();
+                ShowToast(_gaplessEnabled ? "Gapless playback on" : "Gapless playback off");
+            };
+            contextMenu.Items.Add(itemGapless);
+
+            var itemCrossfade = new MenuItem { Header = "Crossfade" };
+            double[] crossfadeOptions = { 0, 1, 2, 3, 5, 8 };
+            foreach (double seconds in crossfadeOptions)
+            {
+                double captured = seconds;
+                var cfItem = new MenuItem
+                {
+                    Header = captured <= 0 ? "Off" : $"{captured:0.#} seconds",
+                    IsCheckable = true,
+                    IsChecked = Math.Abs(_crossfadeSeconds - captured) < 0.01
+                };
+                cfItem.Click += (s, ev) =>
+                {
+                    _crossfadeSeconds = captured;
+                    AudioEngine.Instance.CrossfadeSeconds = captured;
+                    Database.Instance.SetSetting("crossfade_seconds", captured.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    UpdateAudioEngineNextTrack();
+                    ShowToast(captured <= 0 ? "Crossfade off" : $"Crossfade: {captured:0.#}s");
+                };
+                itemCrossfade.Items.Add(cfItem);
+            }
+            contextMenu.Items.Add(itemCrossfade);
 
             // Menu Item 3: ReplayGain Mode submenu
             var itemReplayGain = new MenuItem { Header = "ReplayGain" };
@@ -2174,14 +3518,20 @@ namespace AmberolWpf.Views
             contextMenu.Items.Add(itemReplayGain);
             contextMenu.Items.Add(new Separator());
 
+            var itemManageFolders = new MenuItem { Header = "Manage Music Folders..." };
+            itemManageFolders.Click += (s, ev) => ManageFolders_Click(s, ev);
+            contextMenu.Items.Add(itemManageFolders);
+
             var itemShortcuts = new MenuItem { Header = "Keyboard Shortcuts" };
             itemShortcuts.Click += (s, ev) => ShowKeyboardShortcutsDialog();
             contextMenu.Items.Add(itemShortcuts);
 
             // Open context menu near the button
-            var button = (Button)sender;
-            contextMenu.PlacementTarget = button;
-            contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            if (sender is Button button)
+            {
+                contextMenu.PlacementTarget = button;
+                contextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            }
             contextMenu.IsOpen = true;
         }
 
@@ -2189,13 +3539,9 @@ namespace AmberolWpf.Views
         {
             string name = PromptForPlaylistName();
             if (string.IsNullOrEmpty(name)) return;
+            if (!ValidateNewPlaylistName(name)) return;
 
             var playlists = Database.Instance.GetPlaylists();
-            if (playlists.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            {
-                ShowCustomMessageBox($"A playlist named \"{name}\" already exists.", "Duplicate Playlist", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
 
             var newPlaylist = new Playlist
             {
@@ -2223,34 +3569,25 @@ namespace AmberolWpf.Views
 
         private void DeletePlaylist_Click(object sender, RoutedEventArgs e)
         {
-            var button = (Button)sender;
-            var playlist = (Playlist)button.Tag;
-            if (playlist == null || !playlist.CanDelete) return;
-
-            var result = ShowCustomMessageBox($"Are you sure you want to delete the playlist \"{playlist.Name}\"?", "Delete Playlist", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (result == MessageBoxResult.Yes)
+            if (sender is Button button && button.Tag is Playlist playlist)
             {
-                var playlists = Database.Instance.GetPlaylists();
-                var p = playlists.Find(x => x.Id == playlist.Id);
-                if (p != null)
-                {
-                    playlists.Remove(p);
-                    Database.Instance.SavePlaylists(playlists);
-                    InitializePlaylists();
-                }
+                DeletePlaylistWithConfirm(playlist);
             }
         }
 
         private string PromptForPlaylistName()
+            => PromptForPlaylistName("Create Playlist", "New Playlist Name", "Create", "");
+
+        private string PromptForPlaylistName(string title, string label, string confirmText, string initialText)
         {
-            var dialog = CreateStyledDialogWindow("Create Playlist", 340, null, out var grid);
+            var dialog = CreateStyledDialogWindow(title, 340, null, out var grid);
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var titleTxt = new TextBlock
             {
-                Text = "New Playlist Name",
+                Text = label,
                 Foreground = (Brush)FindResource("TextPrimaryBrush"),
                 FontSize = 15,
                 FontWeight = FontWeights.Bold,
@@ -2262,9 +3599,10 @@ namespace AmberolWpf.Views
             var textBox = new TextBox
             {
                 Style = (Style)FindResource("AmberolTextBoxStyle"),
+                Text = initialText,
                 Margin = new Thickness(0, 0, 0, 18)
             };
-            textBox.Loaded += (s, ev) => textBox.Focus();
+            textBox.Loaded += (s, ev) => { textBox.Focus(); textBox.SelectAll(); };
             Grid.SetRow(textBox, 1);
             grid.Children.Add(textBox);
 
@@ -2286,7 +3624,7 @@ namespace AmberolWpf.Views
 
             var btnCreate = new Button
             {
-                Content = "Create",
+                Content = confirmText,
                 Style = (Style)FindResource("AccentTextButtonStyle"),
                 Height = 36,
                 IsDefault = true
@@ -2406,181 +3744,49 @@ namespace AmberolWpf.Views
             return result;
         }
 
-        private void RefreshFolder_Click(object sender, RoutedEventArgs e)
+        private async void RefreshFolder_Click(object sender, RoutedEventArgs e)
         {
-            string lastScannedFolder = Database.Instance.GetSetting("last_scanned_folder", "");
-            if (string.IsNullOrEmpty(lastScannedFolder) || !Directory.Exists(lastScannedFolder))
-            {
-                ShowCustomMessageBox("No folder has been opened yet. Please open a folder first.", "Refresh Folder", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            var extensions = new[] { ".mp3", ".wav", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".wma" };
-            
-            try
-            {
-                var files = Directory.GetFiles(lastScannedFolder, "*.*", SearchOption.AllDirectories)
-                                     .Where(f => extensions.Contains(Path.GetExtension(f).ToLower()))
-                                     .ToList();
-
-                var existingTracks = Database.Instance.GetTracks();
-                var existingPaths = new HashSet<string>(existingTracks.Select(t => t.Path), StringComparer.OrdinalIgnoreCase);
-                var newFiles = files.Where(f => !existingPaths.Contains(f)).ToList();
-
-                if (newFiles.Count == 0)
-                {
-                    ShowCustomMessageBox("No new songs found in the folder.", "Refresh Folder", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
-                }
-
-                int nextId = existingTracks.Count > 0 ? existingTracks.Max(t => t.Id) + 1 : 1;
-                var newTracks = new List<Track>();
-
-                foreach (string file in newFiles)
-                {
-                    try
-                    {
-                        using (var tagFile = TagLib.File.Create(file))
-                        {
-                            string title = tagFile.Tag.Title;
-                            if (string.IsNullOrEmpty(title))
-                            {
-                                title = Path.GetFileNameWithoutExtension(file);
-                            }
-
-                            string artist = tagFile.Tag.FirstPerformer;
-                            if (string.IsNullOrEmpty(artist)) artist = "Unknown Artist";
-
-                            string album = tagFile.Tag.Album;
-                            if (string.IsNullOrEmpty(album)) album = "Unknown Album";
-
-                            double duration = tagFile.Properties.Duration.TotalSeconds;
-
-                            // Cache cover art if exists
-                            string cachedCoverPath = null;
-                            if (tagFile.Tag.Pictures != null && tagFile.Tag.Pictures.Length > 0)
-                            {
-                                var picture = tagFile.Tag.Pictures[0];
-                                byte[] imgData = picture.Data.Data;
-                                cachedCoverPath = SaveThumbnail(imgData, file);
-                            }
-
-                            var fileInfo = new FileInfo(file);
-                            long size = fileInfo.Length;
-                            long modified = new DateTimeOffset(fileInfo.LastWriteTimeUtc).ToUnixTimeSeconds();
-                            long added = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-
-                            newTracks.Add(new Track
-                            {
-                                Id = nextId++,
-                                Path = file,
-                                FileName = Path.GetFileName(file),
-                                Title = title,
-                                Artist = artist,
-                                Album = album,
-                                Duration = duration,
-                                CoverArt = cachedCoverPath,
-                                SizeBytes = size,
-                                ModifiedAt = modified,
-                                AddedAt = added
-                            });
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"Error scanning file {file}: {ex.Message}");
-                    }
-                }
-
-                if (newTracks.Count > 0)
-                {
-                    existingTracks.AddRange(newTracks);
-                    Database.Instance.SaveTracks(existingTracks);
-
-                    // Add new tracks to the active queue if they aren't already there
-                    foreach (var track in newTracks)
-                    {
-                        if (!_queue.Any(t => t.Path.Equals(track.Path, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            _queue.Add(track);
-                        }
-                    }
-
-                    // If we are currently viewing the "All Songs" playlist, update _browsedQueue too
-                    if (PlaylistsListBox.SelectedItem is Playlist p && p.Id == 9999)
-                    {
-                        foreach (var track in newTracks)
-                        {
-                            if (!_browsedQueue.Any(t => t.Path.Equals(track.Path, StringComparison.OrdinalIgnoreCase)))
-                            {
-                                _browsedQueue.Add(track);
-                            }
-                        }
-                    }
-
-                    // Refresh Queue UI
-                    QueueListBox.ItemsSource = null;
-                    QueueListBox.ItemsSource = _browsedQueue;
-                    PlayQueueHeaderTitle.Text = $"Play Queue ({_browsedQueue.Count})";
-
-                    // Clean up allocations from scanning files
-                    GC.Collect();
-                    GC.WaitForPendingFinalizers();
-                    GC.Collect();
-
-                    // If welcome screen was visible, transition to player UI
-                    if (WelcomePanel.Visibility == Visibility.Visible)
-                    {
-                        WelcomePanel.Visibility = Visibility.Collapsed;
-                        AlbumArtBorder.Visibility = Visibility.Visible;
-                        TrackInfoPanel.Visibility = Visibility.Visible;
-                        WaveformBar.Visibility = Visibility.Visible;
-                        TimeLabelsPanel.Visibility = Visibility.Visible;
-                        PlaybackControlsPanel.Visibility = Visibility.Visible;
-                        BottomToolbarPanel.Visibility = Visibility.Visible;
-
-                        _queue = existingTracks;
-                        _currentTrackIndex = 0;
-                        InitializePlaylists();
-                        SelectTrack(0, playImmediately: true);
-                    }
-
-                    ShowCustomMessageBox($"Successfully added {newTracks.Count} new song(s) to the queue.", "Refresh Folder", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-                else
-                {
-                    ShowCustomMessageBox("No new songs could be read.", "Refresh Folder", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-            }
-            catch (Exception ex)
-            {
-                ShowCustomMessageBox("Failed to refresh folder: " + ex.Message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            await ScanLibraryAsync(showSummary: true);
         }
 
         private void ClearCache_Click(object sender, RoutedEventArgs e)
         {
-            var result = ShowCustomMessageBox("Are you sure you want to clear the track cache and local cover thumbnails? Your playlists will be preserved.", "Clear Cache", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (_isLibraryScanning || _isDroppingFiles)
+            {
+                ShowToast(_isDroppingFiles ? "File import is in progress" : "A library scan is already in progress");
+                return;
+            }
+
+            var result = ShowCustomMessageBox("Are you sure you want to clear the track cache and local cover thumbnails? Your music folders and playlists will be preserved.", "Clear Cache", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (result == MessageBoxResult.Yes)
             {
+                _waveformCts?.Cancel();
                 // Stop playback
                 AudioEngine.Instance.Stop();
                 _currentTrackIndex = -1;
+                _lookaheadNextIndex = -1;
+                _restoredPositionSec = 0;
                 
                 // Clear active queues
                 _queue = new List<Track>();
                 _browsedQueue = new List<Track>();
+                _filteredQueue = new List<Track>();
+                _activeQueuePlaylistId = 9999;
+                _undoClearSnapshot = null;
+                ResetShuffleOrder();
                 QueueListBox.ItemsSource = null;
                 PlayQueueHeaderTitle.Text = "Play Queue (0)";
 
-                // Clear tracks in database
+                // Clear cached tracks only. Keep folder configuration and the path -> ID
+                // registry so Refresh Library can reconnect songs to existing playlists.
+                Database.Instance.SaveTrackIdMap(BuildTrackIdMap(Database.Instance.GetTracks()));
                 Database.Instance.SaveTracks(new List<Track>());
-                
-                // Clear settings
-                Database.Instance.SetSetting("last_scanned_folder", "");
                 Database.Instance.SetSetting("last_track_id", "");
+                Database.Instance.SetSetting("queue_track_ids", "");
+                Database.Instance.SetSetting("last_position_sec", "0");
+                Database.Instance.SetSetting("active_queue_playlist_id", "9999");
 
-                // Delete local thumbnail and waveform cache files
+                // Delete local thumbnail, high-res cover and waveform cache files
                 try
                 {
                     string coverCacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AmberolNet", "covers");
@@ -2601,12 +3807,13 @@ namespace AmberolWpf.Views
 
                 // Show welcome screen
                 ShowWelcomeScreen();
-                ShowCustomMessageBox("Cache cleared successfully.", "Clear Cache", MessageBoxButton.OK, MessageBoxImage.Information);
+                ShowCustomMessageBox("Cache cleared successfully. Use Refresh Library to scan your folders again.", "Clear Cache", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 
         private void ShowWelcomeScreen()
         {
+            _restoredPositionSec = 0;
             WelcomePanel.Visibility = Visibility.Visible;
             AlbumArtBorder.Visibility = Visibility.Collapsed;
             TrackInfoPanel.Visibility = Visibility.Collapsed;
@@ -2618,6 +3825,7 @@ namespace AmberolWpf.Views
             BottomToolbarPanel.Visibility = Visibility.Collapsed;
 
             // Clear background and album art images
+            _coverLoadGeneration++;
             CrossfadeBackdropImage(null);
             CrossfadeCoverArt(null);
             UpdateAccentColor(ColorExtractor.DefaultAccentColor);
@@ -2649,11 +3857,23 @@ namespace AmberolWpf.Views
                 {
                     RefreshQueueListUi();
                 }
-                if (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+            if (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+            {
+                var currentTrack = _queue[_currentTrackIndex];
+                if (_filteredQueue.Contains(currentTrack))
                 {
-                    QueueListBox.SelectedItem = _queue[_currentTrackIndex];
-                    QueueListBox.ScrollIntoView(_queue[_currentTrackIndex]);
+                    _isQueueRefreshing = true;
+                    try
+                    {
+                        QueueListBox.SelectedItem = currentTrack;
+                        QueueListBox.ScrollIntoView(currentTrack);
+                    }
+                    finally
+                    {
+                        _isQueueRefreshing = false;
+                    }
                 }
+            }
             }
             
             SetPanelState(nextQueueState, _isLyricsPaneOpen);
@@ -2914,19 +4134,21 @@ namespace AmberolWpf.Views
         private void QueueListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_isQueueRefreshing) return;
+            if (QueueListBox.SelectedItem is not Track selectedTrack) return;
 
-            if (QueueListBox.SelectedItem is Track selectedTrack)
+            var selectedPlaylist = GetSelectedPlaylist();
+
+            // Selecting a song from the browsed list makes that list the active queue.
+            _queue = new List<Track>(_browsedQueue);
+            _activeQueuePlaylistId = selectedPlaylist.Id;
+            _currentTrackIndex = -1;
+            ResetShuffleOrder();
+            _lookaheadNextIndex = -1;
+
+            int actualIndex = _queue.IndexOf(selectedTrack);
+            if (actualIndex >= 0)
             {
-                if (_queue != _browsedQueue)
-                {
-                    _queue = _browsedQueue;
-                }
-
-                int actualIndex = _queue.IndexOf(selectedTrack);
-                if (actualIndex >= 0 && actualIndex != _currentTrackIndex)
-                {
-                    SelectTrack(actualIndex, playImmediately: true);
-                }
+                SelectTrack(actualIndex, playImmediately: true);
             }
         }
 
@@ -2938,8 +4160,12 @@ namespace AmberolWpf.Views
 
             int idx = _browsedQueue.IndexOf(track);
             if (idx < 0) return;
+            var selectedPlaylist = GetSelectedPlaylist();
 
-            var container = QueueListBox.ItemContainerGenerator.ContainerFromIndex(idx) as ListBoxItem;
+            int visualIdx = QueueListBox.Items.IndexOf(track);
+            var container = visualIdx >= 0
+                ? QueueListBox.ItemContainerGenerator.ContainerFromIndex(visualIdx) as ListBoxItem
+                : null;
             var dur = Motion.Duration(180);
             if (container != null && dur > TimeSpan.Zero)
             {
@@ -2949,72 +4175,45 @@ namespace AmberolWpf.Views
 
                 var fadeAnim = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = Motion.EaseIn };
                 var scaleAnim = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = Motion.EaseIn };
-                fadeAnim.Completed += (s, ev) => CompleteRemoveFromQueue(track);
+                fadeAnim.Completed += (s, ev) => CompleteRemoveFromQueue(track, selectedPlaylist);
 
                 container.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
             }
             else
             {
-                CompleteRemoveFromQueue(track);
+                CompleteRemoveFromQueue(track, selectedPlaylist);
             }
         }
 
-        private void CompleteRemoveFromQueue(Track track)
+        private void CompleteRemoveFromQueue(Track track, Playlist selectedPlaylist)
         {
-            int idx = _browsedQueue.IndexOf(track);
-            if (idx >= 0)
+            if (selectedPlaylist == null) return;
+
+            if (GetSelectedPlaylist().Id == selectedPlaylist.Id)
             {
-                _browsedQueue.RemoveAt(idx);
-                
-                // Persist removal to the database if viewing a specific playlist
-                if (PlaylistsListBox.SelectedItem is Playlist selectedPlaylist && selectedPlaylist.Id != 9999)
-                {
-                    var playlists = Database.Instance.GetPlaylists();
-                    var dbPlaylist = playlists.Find(p => p.Id == selectedPlaylist.Id);
-                    if (dbPlaylist != null)
-                    {
-                        dbPlaylist.TrackIds.Remove(track.Id);
-                        dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                        Database.Instance.SavePlaylists(playlists);
-                    }
-                }
-
-                // If active playing queue is the same, also update it
-                if (_queue == _browsedQueue)
-                {
-                    // Adjust current track index if necessary
-                    if (idx < _currentTrackIndex)
-                    {
-                        _currentTrackIndex--;
-                    }
-                    else if (idx == _currentTrackIndex)
-                    {
-                        // Playing track was removed, play the next one if possible
-                        if (_queue.Count > 0)
-                        {
-                            _currentTrackIndex = _currentTrackIndex % _queue.Count;
-                            SelectTrack(_currentTrackIndex, playImmediately: AudioEngine.Instance.IsPlaying);
-                        }
-                        else
-                        {
-                            AudioEngine.Instance.Stop();
-                            _currentTrackIndex = -1;
-                            
-                            // Show welcome screen
-                            WelcomePanel.Visibility = Visibility.Visible;
-                            AlbumArtBorder.Visibility = Visibility.Collapsed;
-                            TrackInfoPanel.Visibility = Visibility.Collapsed;
-                            WaveformBar.Visibility = Visibility.Collapsed;
-                            TimeLabelsPanel.Visibility = Visibility.Collapsed;
-                            PlaybackControlsPanel.Visibility = Visibility.Collapsed;
-                        }
-                    }
-                }
-
-                // Refresh queue items source
-                RefreshQueueListUi();
+                int idx = _browsedQueue.IndexOf(track);
+                if (idx >= 0) _browsedQueue.RemoveAt(idx);
             }
+
+            // Persist removal to the database for real playlists (custom + Favorites).
+            if (selectedPlaylist.Id != 9999)
+            {
+                var playlists = Database.Instance.GetPlaylists();
+                var dbPlaylist = playlists.Find(p => p.Id == selectedPlaylist.Id);
+                if (dbPlaylist != null && dbPlaylist.TrackIds.Remove(track.Id))
+                {
+                    dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    Database.Instance.SavePlaylists(playlists);
+                }
+            }
+
+            // If the active queue came from this same list, remove it there as well.
+            if (_activeQueuePlaylistId == selectedPlaylist.Id)
+            {
+                RemoveTrackFromActiveQueue(track);
+            }
+            RefreshQueueListUi();
         }
 
         private void ApplyShuffleRepeatVisuals()
@@ -3033,13 +4232,18 @@ namespace AmberolWpf.Views
         private void ShuffleButton_Click(object sender, RoutedEventArgs e)
         {
             _isShuffle = !_isShuffle;
+            Database.Instance.SetSetting("shuffle", _isShuffle ? "true" : "false");
+            ResetShuffleOrder();
             ApplyShuffleRepeatVisuals();
+            UpdateAudioEngineNextTrack();
         }
 
         private void RepeatButton_Click(object sender, RoutedEventArgs e)
         {
             _isRepeat = !_isRepeat;
+            Database.Instance.SetSetting("repeat", _isRepeat ? "true" : "false");
             ApplyShuffleRepeatVisuals();
+            UpdateAudioEngineNextTrack();
         }
 
         #endregion
@@ -3186,7 +4390,7 @@ namespace AmberolWpf.Views
                 QueueListBox.ItemsSource = null;
                 QueueListBox.ItemsSource = _filteredQueue;
 
-                if (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+                if (_activeQueuePlaylistId == GetSelectedPlaylist().Id && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
                 {
                     var currentTrack = _queue[_currentTrackIndex];
                     if (_filteredQueue.Contains(currentTrack))
@@ -3236,11 +4440,19 @@ namespace AmberolWpf.Views
         {
             if (_browsedQueue.Count == 0 && _queue.Count == 0) return;
 
-            _undoClearSnapshot = (new List<Track>(_queue), new List<Track>(_browsedQueue), _currentTrackIndex);
+            _undoClearSnapshot = (
+                new List<Track>(_queue),
+                new List<Track>(_browsedQueue),
+                _currentTrackIndex,
+                _queue.Count > 0 ? _activeQueuePlaylistId : 9999);
             AudioEngine.Instance.Stop();
             _currentTrackIndex = -1;
-            _queue.Clear();
-            _browsedQueue.Clear();
+            _lookaheadNextIndex = -1;
+            _queue = new List<Track>();
+            _browsedQueue = new List<Track>();
+            _filteredQueue = new List<Track>();
+            _activeQueuePlaylistId = 9999;
+            ResetShuffleOrder();
             _smtcService?.SetPlaybackStatus(false);
 
             RefreshQueueListUi();
@@ -3254,21 +4466,17 @@ namespace AmberolWpf.Views
             var snap = _undoClearSnapshot.Value;
             _undoClearSnapshot = null;
 
-            _queue = snap.Queue;
-            _browsedQueue = snap.Browsed;
+            _queue = new List<Track>(snap.Queue);
+            _browsedQueue = new List<Track>(snap.Browsed);
+            _activeQueuePlaylistId = snap.ActivePlaylistId;
+            _currentTrackIndex = snap.Queue.Count > 0 ? Math.Clamp(snap.Index, 0, snap.Queue.Count - 1) : -1;
+            ResetShuffleOrder();
             RefreshQueueListUi();
 
             if (_queue.Count > 0)
             {
-                int idx = Math.Clamp(snap.Index, 0, _queue.Count - 1);
-                WelcomePanel.Visibility = Visibility.Collapsed;
-                AlbumArtBorder.Visibility = Visibility.Visible;
-                TrackInfoPanel.Visibility = Visibility.Visible;
-                WaveformBar.Visibility = Visibility.Visible;
-                TimeLabelsPanel.Visibility = Visibility.Visible;
-                PlaybackControlsPanel.Visibility = Visibility.Visible;
-                BottomToolbarPanel.Visibility = Visibility.Visible;
-                SelectTrack(idx, playImmediately: false);
+                ShowPlayerPanels();
+                SelectTrack(_currentTrackIndex, playImmediately: false);
             }
         }
 
@@ -3357,16 +4565,91 @@ namespace AmberolWpf.Views
             targetIdx = Math.Clamp(targetIdx, 0, _browsedQueue.Count - 1);
             if (targetIdx == oldIdx) return;
 
-            Track? currentPlaying = (_queue == _browsedQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
+            var selectedPlaylist = GetSelectedPlaylist();
+            bool reordersActiveQueue = _activeQueuePlaylistId == selectedPlaylist.Id;
+            Track? currentPlaying = reordersActiveQueue && _currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count
                 ? _queue[_currentTrackIndex]
                 : null;
 
             _browsedQueue.RemoveAt(oldIdx);
             _browsedQueue.Insert(targetIdx, draggedTrack);
 
-            if (currentPlaying != null)
+            // Persist the order of real playlists (custom playlists and Favorites).
+            // Only tracks that actually belong to the playlist are saved, so temporary
+            // Play Next / Add to Queue items never leak into the playlist on reorder.
+            if (selectedPlaylist.Id != 9999)
             {
-                _currentTrackIndex = _queue.IndexOf(currentPlaying);
+                var playlists = Database.Instance.GetPlaylists();
+                var dbPlaylist = playlists.Find(p => p.Id == selectedPlaylist.Id);
+                if (dbPlaylist != null)
+                {
+                    var savedIds = dbPlaylist.TrackIds ?? new List<int>();
+                    var playlistIds = new HashSet<int>(savedIds);
+                    var ordered = new List<int>();
+                    var present = new HashSet<int>();
+                    foreach (var t in _browsedQueue)
+                    {
+                        if (playlistIds.Contains(t.Id) && present.Add(t.Id))
+                        {
+                            ordered.Add(t.Id);
+                        }
+                    }
+                    // Keep references to library tracks that are temporarily unavailable.
+                    foreach (int id in savedIds)
+                    {
+                        if (!present.Contains(id) && playlistIds.Contains(id))
+                        {
+                            present.Add(id);
+                            ordered.Add(id);
+                        }
+                    }
+                    dbPlaylist.TrackIds = ordered;
+                    dbPlaylist.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    Database.Instance.SavePlaylists(playlists);
+                }
+            }
+
+            // Mirror the reorder into the active queue when it comes from this same list.
+            // Browsing and reordering an unrelated playlist must not disturb playback,
+            // shuffle order, or lookahead preloading.
+            if (reordersActiveQueue)
+            {
+                if (oldIdx < _queue.Count && Equals(_queue[oldIdx], draggedTrack))
+                {
+                    int oldCurrentIdx = _currentTrackIndex;
+                    _queue.RemoveAt(oldIdx);
+                    _queue.Insert(Math.Clamp(targetIdx, 0, _queue.Count), draggedTrack);
+                    if (oldCurrentIdx == oldIdx)
+                    {
+                        _currentTrackIndex = targetIdx;
+                    }
+                    else if (oldCurrentIdx >= 0)
+                    {
+                        if (oldIdx < oldCurrentIdx && targetIdx >= oldCurrentIdx) _currentTrackIndex = oldCurrentIdx - 1;
+                        else if (oldIdx > oldCurrentIdx && targetIdx <= oldCurrentIdx) _currentTrackIndex = oldCurrentIdx + 1;
+                    }
+                }
+                else
+                {
+                    // Queue drifted from the viewed list: fall back to identity lookup.
+                    int qOld = _queue.IndexOf(draggedTrack);
+                    if (qOld >= 0)
+                    {
+                        _queue.RemoveAt(qOld);
+                        _queue.Insert(Math.Clamp(targetIdx, 0, _queue.Count), draggedTrack);
+                        if (currentPlaying != null)
+                        {
+                            _currentTrackIndex = _queue.IndexOf(currentPlaying);
+                        }
+                    }
+                }
+
+                ResetShuffleOrder();
+                if (_isShuffle && _currentTrackIndex >= 0)
+                {
+                    SyncShuffleOrderWithTrack(_currentTrackIndex);
+                }
+                UpdateAudioEngineNextTrack();
             }
 
             RefreshQueueListUi();
@@ -3390,6 +4673,41 @@ namespace AmberolWpf.Views
             return QueueListBox.Items.Count;
         }
 
+        private void CreateNewPlaylistWithTrack(Track track)
+        {
+            string? name = PromptForPlaylistName();
+            if (string.IsNullOrEmpty(name)) return;
+            if (!ValidateNewPlaylistName(name)) return;
+
+            var playlists = Database.Instance.GetPlaylists();
+
+            var newPlaylist = new Playlist
+            {
+                Id = playlists.Count > 0 ? playlists.Max(p => p.Id) + 1 : 1,
+                Name = name,
+                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                TrackIds = new List<int> { track.Id }
+            };
+            playlists.Add(newPlaylist);
+            Database.Instance.SavePlaylists(playlists);
+            InitializePlaylists();
+            SelectPlaylistById(newPlaylist.Id);
+            ShowToast($"Created \"{name}\" with \"{track.Title}\"");
+        }
+
+        private void SelectPlaylistById(int playlistId)
+        {
+            for (int i = 0; i < PlaylistsListBox.Items.Count; i++)
+            {
+                if (PlaylistsListBox.Items[i] is Playlist p && p.Id == playlistId)
+                {
+                    PlaylistsListBox.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
         private void QueueListBox_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
             if (e.OriginalSource is not DependencyObject dep) return;
@@ -3405,6 +4723,28 @@ namespace AmberolWpf.Views
             var addToQueue = new MenuItem { Header = "Add to Queue" };
             addToQueue.Click += (s, ev) => AddTracksToQueue(new[] { track });
             menu.Items.Add(addToQueue);
+
+            var addToPlaylist = new MenuItem { Header = "Add to Playlist" };
+            foreach (var p in Database.Instance.GetPlaylists())
+            {
+                if (p.Name == "Library") continue;
+                var plItem = new MenuItem { Header = p.Name };
+                plItem.Click += (s, ev) => AddTrackToPlaylist(p.Id, track);
+                addToPlaylist.Items.Add(plItem);
+            }
+            addToPlaylist.Items.Add(new Separator());
+            var newPlItem = new MenuItem { Header = "New Playlist..." };
+            newPlItem.Click += (s, ev) => CreateNewPlaylistWithTrack(track);
+            addToPlaylist.Items.Add(newPlItem);
+            menu.Items.Add(addToPlaylist);
+
+            var selectedPlaylist = GetSelectedPlaylist();
+            if (selectedPlaylist.Id != 9999)
+            {
+                var removeFromPlaylist = new MenuItem { Header = "Remove from This Playlist" };
+                removeFromPlaylist.Click += (s, ev) => RemoveTrackFromPlaylist(selectedPlaylist.Id, track);
+                menu.Items.Add(removeFromPlaylist);
+            }
 
             menu.Items.Add(new Separator());
 
@@ -3425,43 +4765,87 @@ namespace AmberolWpf.Views
             var item = FindVisualParent<ListBoxItem>(dep);
             if (item?.DataContext is not Playlist playlist) return;
 
-            var allTracks = Database.Instance.GetTracks();
-            var playlistTracks = playlist.Id == 9999
-                ? allTracks
-                : allTracks.Where(t => playlist.TrackIds.Contains(t.Id)).ToList();
-
-            if (playlistTracks.Count == 0) return;
-
+            var playlistTracks = GetPlaylistTracks(playlist);
             var menu = new ContextMenu();
 
-            var playNext = new MenuItem { Header = "Play Next" };
-            playNext.Click += (s, ev) =>
+            if (playlistTracks.Count > 0)
             {
-                for (int i = playlistTracks.Count - 1; i >= 0; i--)
+                var play = new MenuItem { Header = "Play" };
+                play.Click += (s, ev) => PlayPlaylist(playlist);
+                menu.Items.Add(play);
+
+                var playNext = new MenuItem { Header = "Play Next" };
+                playNext.Click += (s, ev) =>
                 {
-                    PlayTrackNext(playlistTracks[i]);
-                }
-            };
-            menu.Items.Add(playNext);
+                    for (int i = playlistTracks.Count - 1; i >= 0; i--)
+                    {
+                        PlayTrackNext(playlistTracks[i]);
+                    }
+                };
+                menu.Items.Add(playNext);
 
-            var addToQueue = new MenuItem { Header = "Add to Queue" };
-            addToQueue.Click += (s, ev) => AddTracksToQueue(playlistTracks);
-            menu.Items.Add(addToQueue);
+                var addToQueue = new MenuItem { Header = "Add to Queue" };
+                addToQueue.Click += (s, ev) => AddTracksToQueue(playlistTracks);
+                menu.Items.Add(addToQueue);
+            }
 
+            if (playlist.CanDelete)
+            {
+                menu.Items.Add(new Separator());
+                var rename = new MenuItem { Header = "Rename..." };
+                rename.Click += (s, ev) => RenamePlaylist(playlist);
+                menu.Items.Add(rename);
+
+                var delete = new MenuItem { Header = "Delete Playlist" };
+                delete.Click += (s, ev) => DeletePlaylistWithConfirm(playlist);
+                menu.Items.Add(delete);
+            }
+
+            if (menu.Items.Count == 0) return;
             menu.IsOpen = true;
             e.Handled = true;
         }
 
         private void PlayTrackNext(Track track)
         {
+            if (track == null) return;
             int insertIdx = (_currentTrackIndex >= 0 && _currentTrackIndex < _queue.Count)
                 ? _currentTrackIndex + 1
                 : 0;
+            insertIdx = Math.Min(insertIdx, _queue.Count);
+
+            bool hadShuffleOrder = _isShuffle &&
+                _shuffleOrder.Count == _queue.Count &&
+                _shufflePos >= 0 && _shufflePos < _shuffleOrder.Count;
+
             _queue.Insert(insertIdx, track);
-            if (_browsedQueue == _queue)
+
+            if (_isShuffle)
             {
+                if (hadShuffleOrder)
+                {
+                    // Shift existing positions to account for the queue insertion and
+                    // place the new track right after the current shuffle position.
+                    for (int i = 0; i < _shuffleOrder.Count; i++)
+                    {
+                        if (_shuffleOrder[i] >= insertIdx) _shuffleOrder[i]++;
+                    }
+                    int insertPos = Math.Min(_shufflePos + 1, _shuffleOrder.Count);
+                    _shuffleOrder.Insert(insertPos, insertIdx);
+                    _pendingShuffleCycle = null;
+                }
+                else
+                {
+                    ResetShuffleOrder();
+                }
+            }
+
+            if (_activeQueuePlaylistId == GetSelectedPlaylist().Id)
+            {
+                _browsedQueue = new List<Track>(_queue);
                 RefreshQueueListUi();
             }
+            UpdateAudioEngineNextTrack();
             ShowToast($"Playing \"{track.Title}\" next");
         }
 
@@ -3469,11 +4853,37 @@ namespace AmberolWpf.Views
         {
             var list = tracks.ToList();
             if (list.Count == 0) return;
+
+            int oldCount = _queue.Count;
+            bool hadShuffleOrder = _isShuffle &&
+                _shuffleOrder.Count == oldCount &&
+                _shufflePos >= 0 && _shufflePos < _shuffleOrder.Count;
+
             _queue.AddRange(list);
-            if (_browsedQueue == _queue)
+
+            if (_isShuffle)
             {
+                if (hadShuffleOrder)
+                {
+                    // Append new tracks to the end of the current shuffled cycle.
+                    for (int i = oldCount; i < _queue.Count; i++)
+                    {
+                        _shuffleOrder.Add(i);
+                    }
+                    _pendingShuffleCycle = null;
+                }
+                else
+                {
+                    ResetShuffleOrder();
+                }
+            }
+
+            if (_activeQueuePlaylistId == GetSelectedPlaylist().Id)
+            {
+                _browsedQueue = new List<Track>(_queue);
                 RefreshQueueListUi();
             }
+            UpdateAudioEngineNextTrack();
             ShowToast(list.Count == 1 ? $"Added \"{list[0].Title}\" to queue" : $"Added {list.Count} tracks to queue");
         }
 

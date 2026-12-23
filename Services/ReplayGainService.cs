@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.IO;
 using TagLib;
 using TagLib.Ogg;
 
@@ -14,9 +16,14 @@ namespace AmberolWpf.Services
 
     /// <summary>
     /// Reads REPLAYGAIN_* and Opus R128_* tags via TagLibSharp and computes peak-safe linear gain.
+    /// Results are cached per file until the file's size or modification time changes so
+    /// switching modes or preloading the next track never re-opens the same tag file.
     /// </summary>
     public static class ReplayGainService
     {
+        private readonly record struct CachedGain(long Length, long LastWriteUtcTicks, float Gain);
+        private static readonly ConcurrentDictionary<string, CachedGain> Cache = new(StringComparer.OrdinalIgnoreCase);
+
         public static float ComputeLinearGain(string filePath, ReplayGainMode mode)
         {
             if (mode == ReplayGainMode.Off || string.IsNullOrWhiteSpace(filePath))
@@ -26,7 +33,34 @@ namespace AmberolWpf.Services
 
             try
             {
-                using var tagFile = TagLib.File.Create(filePath);
+                var info = new FileInfo(filePath);
+                if (!info.Exists) return 1.0f;
+
+                long length = info.Length;
+                long ticks = info.LastWriteTimeUtc.Ticks;
+                string key = ((int)mode).ToString(CultureInfo.InvariantCulture) + "|" + info.FullName;
+                if (Cache.TryGetValue(key, out var cached) &&
+                    cached.Length == length && cached.LastWriteUtcTicks == ticks)
+                {
+                    return cached.Gain;
+                }
+
+                float gain = ReadGain(filePath, mode);
+                if (Cache.Count > 4096) Cache.Clear();
+                Cache[key] = new CachedGain(length, ticks, gain);
+                return gain;
+            }
+            catch
+            {
+                return 1.0f;
+            }
+        }
+
+        private static float ReadGain(string filePath, ReplayGainMode mode)
+        {
+            try
+            {
+                using var tagFile = AudioTagReader.CreateTagFile(filePath);
                 double gainDb = double.NaN;
                 double peak = double.NaN;
 

@@ -42,5 +42,9 @@ namespace AmberolWpf.Models
 
         [JsonIgnore]
         public string DurationString => $"{(int)(Duration / 60)}:{(int)(Duration % 60):D2}";
+
+        public override bool Equals(object? obj) => obj is Track other && Id == other.Id;
+
+        public override int GetHashCode() => Id.GetHashCode();
     }
 }

@@ -14,6 +14,7 @@ namespace AmberolWpf.Services
         private readonly string _playlistsPath;
         private readonly string _settingsPath;
         private readonly string _historyPath;
+        private readonly string _trackIdsPath;
         private readonly object _lock = new object();
 
         private static Database _instance;
@@ -39,15 +40,104 @@ namespace AmberolWpf.Services
             _playlistsPath = Path.Combine(_appDir, "playlists.json");
             _settingsPath = Path.Combine(_appDir, "settings.json");
             _historyPath = Path.Combine(_appDir, "history.json");
+            _trackIdsPath = Path.Combine(_appDir, "track_ids.json");
 
             InitializeDefaultPlaylists();
+        }
+
+        private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
+        private static void WriteJsonAtomic<T>(string path, T value)
+        {
+            string json = JsonSerializer.Serialize(value, IndentedJson);
+            string tempPath = path + ".tmp";
+            string backupPath = path + ".bak";
+            File.WriteAllText(tempPath, json);
+            try
+            {
+                if (File.Exists(path))
+                {
+                    // Atomic replace keeps the previous file as a .bak fallback.
+                    File.Replace(tempPath, path, backupPath, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(tempPath, path);
+                }
+            }
+            catch
+            {
+                try { File.Move(tempPath, path, overwrite: true); } catch { try { File.Delete(tempPath); } catch { } throw; }
+            }
+        }
+
+        private static T? ReadJson<T>(string path)
+        {
+            if (File.Exists(path))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<T>(File.ReadAllText(path));
+                    if (parsed != null) return parsed;
+                }
+                catch { }
+            }
+
+            // Fall back to the previous file if the main file is missing,
+            // corrupted, or invalid (for example after an interrupted write).
+            string backupPath = path + ".bak";
+            if (File.Exists(backupPath))
+            {
+                try
+                {
+                    var parsed = JsonSerializer.Deserialize<T>(File.ReadAllText(backupPath));
+                    if (parsed != null) return parsed;
+                }
+                catch { }
+            }
+            return default;
+        }
+
+        public Dictionary<string, int> GetTrackIdMap()
+        {
+            lock (_lock)
+            {
+                var raw = ReadJson<Dictionary<string, int>>(_trackIdsPath);
+                var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                if (raw != null)
+                {
+                    foreach (var pair in raw)
+                    {
+                        if (!string.IsNullOrWhiteSpace(pair.Key) && pair.Value > 0)
+                        {
+                            map[pair.Key] = pair.Value;
+                        }
+                    }
+                }
+                return map;
+            }
+        }
+
+        public void SaveTrackIdMap(Dictionary<string, int> map)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    WriteJsonAtomic(_trackIdsPath, map);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Error saving track id map: " + ex.Message);
+                }
+            }
         }
 
         private void InitializeDefaultPlaylists()
         {
             lock (_lock)
             {
-                if (!File.Exists(_playlistsPath))
+                if (!File.Exists(_playlistsPath) && !File.Exists(_playlistsPath + ".bak"))
                 {
                     var defaultPlaylists = new List<Playlist>
                     {
@@ -69,16 +159,7 @@ namespace AmberolWpf.Services
         {
             lock (_lock)
             {
-                if (!File.Exists(_tracksPath)) return new List<Track>();
-                try
-                {
-                    string json = File.ReadAllText(_tracksPath);
-                    return JsonSerializer.Deserialize<List<Track>>(json) ?? new List<Track>();
-                }
-                catch
-                {
-                    return new List<Track>();
-                }
+                return ReadJson<List<Track>>(_tracksPath) ?? new List<Track>();
             }
         }
 
@@ -88,9 +169,7 @@ namespace AmberolWpf.Services
             {
                 try
                 {
-                    var options = new JsonSerializerOptions { WriteIndented = true };
-                    string json = JsonSerializer.Serialize(tracks, options);
-                    File.WriteAllText(_tracksPath, json);
+                    WriteJsonAtomic(_tracksPath, tracks);
                 }
                 catch (Exception ex)
                 {
@@ -103,16 +182,12 @@ namespace AmberolWpf.Services
         {
             lock (_lock)
             {
-                if (!File.Exists(_playlistsPath)) return new List<Playlist>();
-                try
+                var playlists = ReadJson<List<Playlist>>(_playlistsPath) ?? new List<Playlist>();
+                foreach (var playlist in playlists)
                 {
-                    string json = File.ReadAllText(_playlistsPath);
-                    return JsonSerializer.Deserialize<List<Playlist>>(json) ?? new List<Playlist>();
+                    playlist.TrackIds ??= new List<int>();
                 }
-                catch
-                {
-                    return new List<Playlist>();
-                }
+                return playlists;
             }
         }
 
@@ -122,9 +197,7 @@ namespace AmberolWpf.Services
             {
                 try
                 {
-                    var options = new JsonSerializerOptions { WriteIndented = true };
-                    string json = JsonSerializer.Serialize(playlists, options);
-                    File.WriteAllText(_playlistsPath, json);
+                    WriteJsonAtomic(_playlistsPath, playlists);
                 }
                 catch (Exception ex)
                 {
@@ -180,16 +253,7 @@ namespace AmberolWpf.Services
         {
             lock (_lock)
             {
-                if (!File.Exists(_settingsPath)) return new List<Setting>();
-                try
-                {
-                    string json = File.ReadAllText(_settingsPath);
-                    return JsonSerializer.Deserialize<List<Setting>>(json) ?? new List<Setting>();
-                }
-                catch
-                {
-                    return new List<Setting>();
-                }
+                return ReadJson<List<Setting>>(_settingsPath) ?? new List<Setting>();
             }
         }
 
@@ -227,9 +291,7 @@ namespace AmberolWpf.Services
 
                 try
                 {
-                    var options = new JsonSerializerOptions { WriteIndented = true };
-                    string json = JsonSerializer.Serialize(settings, options);
-                    File.WriteAllText(_settingsPath, json);
+                    WriteJsonAtomic(_settingsPath, settings);
                 }
                 catch (Exception ex)
                 {
@@ -242,16 +304,7 @@ namespace AmberolWpf.Services
         {
             lock (_lock)
             {
-                if (!File.Exists(_historyPath)) return new List<HistoryItem>();
-                try
-                {
-                    string json = File.ReadAllText(_historyPath);
-                    return JsonSerializer.Deserialize<List<HistoryItem>>(json) ?? new List<HistoryItem>();
-                }
-                catch
-                {
-                    return new List<HistoryItem>();
-                }
+                return ReadJson<List<HistoryItem>>(_historyPath) ?? new List<HistoryItem>();
             }
         }
 
@@ -269,9 +322,7 @@ namespace AmberolWpf.Services
 
                 try
                 {
-                    var options = new JsonSerializerOptions { WriteIndented = true };
-                    string json = JsonSerializer.Serialize(history, options);
-                    File.WriteAllText(_historyPath, json);
+                    WriteJsonAtomic(_historyPath, history);
                 }
                 catch (Exception ex)
                 {
